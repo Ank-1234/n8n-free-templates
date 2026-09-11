@@ -1,7 +1,7 @@
 # n8n-free-templates
 # 🚀 200+ Ready-to-Import n8n Workflows  
 
-_AI • Vector DB • LLM • DevOps • Finance • IoT • and more_
+_AI • Vector DB • LLM • DevOps • Finance • IoT • and more_ 
 
 Free n8n templates to download
 
