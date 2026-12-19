@@ -1,0 +1,268 @@
+{
+  "name": "Ankur Original: URL Watchdog + Weekly SLA Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "d1d167db-befb-461b-8514-6027985fd26a",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// EDIT ME: URLs to watch. name shown in reports.\nconst URLS = [\n  { name: 'RegShield AI', url: 'https://regshield-ai.16c197b7f6bdfb6c0fbf.workers.dev' },\n  { name: 'Global Care Horizons', url: 'https://global-care-horizons.16c197b7f6bdfb6c0fbf.workers.dev' },\n  { name: 'Example API', url: 'https://api.github.com/zen' }\n];\n// maintenance window (IST hours) when probes are skipped: 2 to 4 AM\nconst MAINT = [2, 3];\nconst istHour = new Date(Date.now() + 19800000).getHours();\nif (MAINT.includes(new Date(Date.now() + 19800000).getHours())) return [];\nreturn URLS.map(u => ({ json: { ...u, istHour } }));"
+      },
+      "id": "c6e57864-c153-4fa4-8570-3f4daada5ad7",
+      "name": "Watchlist Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "3f692443-8341-46a5-bea3-c0aa3f1d3013",
+      "name": "Probe URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Assess probes, keep history in workflow state, alert after 2 consecutive failures,\n// and emit a Friday 6 PM IST SLA report (uptime %, worst URLs).\nconst s = $getWorkflowStaticData('global');\ns.history = s.history || [];\ns.streak = s.streak || {};\nconst istHour = new Date(Date.now() + 19800000).getHours();\nconst istDate = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst isFriday6pm = new Date(Date.now() + 19800000).getDay() === 5 && istHour === 18;\nlet anyDown = false;\nconst downs = [];\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  const status = j.status || (j.statusCode) || (j.error ? 0 : 200);\n  const ok = status >= 200 && status < 400 && !j.error;\n  const name = j.name || j._name || 'url';\n  if (!ok) {\n    s.streak[name] = (s.streak[name] || 0) + 1;\n    anyDown = true;\n    if (s.streak[name] >= 2) downs.push(name + ' down ' + s.streak[name] + ' checks in a row (' + (j.error ? String(j.error).slice(0, 80) : 'HTTP ' + status) + ')');\n  } else {\n    s.streak[name] = 0;\n  }\n  s.history.push({ t: istDate + ' ' + String(istHour).padStart(2, '0') + 'h', name, ok: ok ? 1 : 0, status });\n}\nif (s.history.length > 8000) s.history = s.history.slice(-4000);\n// SLA report: group by name over last 7 days of history\nlet report = '';\nif (isFriday6pm) {\n  const byName = {};\n  for (const h of s.history) (byName[h.name] = byName[h.name] || { ok: 0, total: 0 });\n  for (const h of s.history) { byName[h.name].ok += h.ok; byName[h.name].total += 1; }\n  report = '<h3 style=\"color:#202124;\">7-day SLA report</h3><table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">' +\n    '<tr style=\"background:#f1f3f4;\"><th align=\"left\">URL</th><th align=\"right\">Checks</th><th align=\"right\">Uptime</th></tr>' +\n    Object.entries(byName).map(([n, v]) => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + n + '</td><td align=\"right\">' + v.total +\n      '</td><td align=\"right\" style=\"color:' + (v.ok / v.total >= 0.99 ? '#188038' : '#c5221f') + ';\">' + ((v.ok / v.total) * 100).toFixed(1) + '%</td></tr>').join('') + '</table>';\n}\nconst sendAlert = downs.length > 0;\nconst html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\">' +\n '<h2 style=\"color:#c5221f;\">Watchdog: URLs down</h2><ul>' + downs.map(d => '<li>' + d + '</li>').join('') + '</ul>' +\n '<p style=\"color:#5f6368;font-size:12px;\">Alert fires after 2 consecutive failed checks. Maintenance window 2-4 AM IST is skipped.</p></div>';\nreturn [{ json: { sendAlert, sendReport: isFriday6pm, downs, html, report,\n  subject: 'WATCHDOG ALERT: ' + downs.length + ' URL' + (downs.length > 1 ? 's' : '') + ' down',\n  reportSubject: 'Weekly SLA report: ' + Object.keys(s.streak).length + ' URLs watched' } }];"
+      },
+      "id": "577ed280-fcb6-447e-b34b-cd73a52cc027",
+      "name": "Assess + State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "70947200-037f-44bf-906e-eef09878b511",
+              "leftValue": "={{ $json.sendAlert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6cef4fbc-44a7-4667-8515-a6d39c6ba342",
+      "name": "Failure Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "fd05147c-fd20-4b5e-81c6-760b0404aa2b",
+      "name": "Send Down Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        120
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "82161fe2-bbc7-4edb-ad91-dad4c1025ba0",
+              "leftValue": "={{ $json.sendReport }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d3970a7c-80ef-4f4d-add1-0c06421883b4",
+      "name": "Friday 6 PM?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.reportSubject }}",
+        "emailType": "html",
+        "message": "={{ '<div style=\\\"font-family:Arial,sans-serif;max-width:640px;\\\">' + $json.report + '<p style=\\\"color:#5f6368;font-size:12px;\\\">Computed from the watchdog history kept in workflow state.</p></div>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "cfc4d5f6-861c-42a3-895e-af2e4cc89cb0",
+      "name": "Send SLA Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        420
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Watchlist Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Watchlist Config": {
+      "main": [
+        [
+          {
+            "node": "Probe URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probe URL": {
+      "main": [
+        [
+          {
+            "node": "Assess + State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess + State": {
+      "main": [
+        [
+          {
+            "node": "Failure Alert?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Friday 6 PM?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failure Alert?": {
+      "main": [
+        [
+          {
+            "node": "Send Down Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 6 PM?": {
+      "main": [
+        [
+          {
+            "node": "Send SLA Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

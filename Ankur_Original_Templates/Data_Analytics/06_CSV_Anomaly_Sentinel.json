@@ -1,0 +1,153 @@
+{
+  "name": "Ankur Original: CSV Anomaly Sentinel",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "csv-anomaly",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "83e4e661-8cec-4640-914a-72ecdf895772",
+      "name": "POST /csv-anomaly",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "ffe855ea-8ea2-430d-9b27-ff749bdb3d29"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse CSV (quote-aware), profile numeric columns, flag anomalies with z-score + IQR.\nconst body = $input.first().json.body || $input.first().json || {};\nconst csv = String(body.csvText || '');\nif (!csv.trim()) return [{ json: { ok: false, error: 'send csvText in the POST body' } }];\n\nfunction parseCsv(text) {\n  const rows = []; let row = [], field = '', inQ = false;\n  for (let i = 0; i < text.length; i++) {\n    const c = text[i];\n    if (inQ) {\n      if (c === '\"' && text[i + 1] === '\"') { field += '\"'; i++; }\n      else if (c === '\"') inQ = false;\n      else field += c;\n    } else if (c === '\"') inQ = true;\n    else if (c === ',') { row.push(field); field = ''; }\n    else if (c === '\\n' || c === '\\r') {\n      if (c === '\\r' && text[i + 1] === '\\n') i++;\n      row.push(field); field = '';\n      if (row.length > 1 || row[0] !== '') rows.push(row);\n      row = [];\n    } else field += c;\n  }\n  if (field !== '' || row.length) { row.push(field); rows.push(row); }\n  return rows;\n}\nconst rows = parseCsv(csv);\nif (rows.length < 2) return [{ json: { ok: false, error: 'need a header row plus data rows' } }];\nconst header = rows[0].map(h => h.trim());\nconst data = rows.slice(1);\nconst numCols = [];\nheader.forEach((h, idx) => {\n  const vals = data.map(r => r[idx]).filter(v => v !== undefined && v !== '' && v !== null && !isNaN(Number(v)));\n  if (vals.length >= Math.max(4, data.length * 0.5)) numCols.push(idx);\n});\nconst stats = numCols.map(idx => {\n  const vals = data.map(r => Number(r[idx])).filter(v => !isNaN(v)).sort((a, b) => a - b);\n  const n = vals.length, mean = vals.reduce((a, b) => a + b, 0) / n;\n  const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (n > 1 ? n - 1 : 1));\n  const q1 = vals[Math.floor(0.25 * (n - 1))], q3 = vals[Math.floor(0.75 * (n - 1))];\n  const iqr = q3 - q1;\n  return { col: header[idx], mean, sd, q1, q3, iqr, lo: q1 - 3 * iqr, hi: q3 + 3 * iqr, n };\n});\nconst flagged = [];\ndata.forEach((r, ri) => {\n  const reasons = [];\n  for (const st of stats) {\n    const v = Number(r[header.indexOf(st.col)]);\n    if (isNaN(v)) continue;\n    const z = st.sd > 0 ? (v - st.mean) / st.sd : 0;\n    if (Math.abs(z) > 2.5) reasons.push(st.col + ' z=' + z.toFixed(1));\n    if (st.iqr > 0 && (v < st.lo || v > st.hi)) reasons.push(st.col + ' outside IQR fence');\n  }\n  if (reasons.length) flagged.push({ row: ri + 2, values: r, reasons });\n});\n// exact duplicate rows\nconst seen = {}; const dups = [];\ndata.forEach((r, ri) => { const k = r.join('|'); if (seen[k]) dups.push(ri + 2); seen[k] = 1; });\nconst missing = data.reduce((a, r) => a + r.filter(v => v === undefined || v === null || v === '').length, 0);\nconst esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:680px;\"><h2 style=\"color:#202124;\">CSV anomaly report</h2>' +\n '<p style=\"color:#5f6368;\">' + data.length + ' data rows, ' + header.length + ' columns, ' + numCols.length + ' numeric profiled.</p>' +\n '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Column</th><th align=\"right\">Mean</th><th align=\"right\">SD</th><th align=\"right\">IQR fence</th></tr>' +\n stats.map(s2 => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(s2.col) + '</td><td align=\"right\">' + s2.mean.toFixed(2) +\n '</td><td align=\"right\">' + s2.sd.toFixed(2) + '</td><td align=\"right\">[' + s2.lo.toFixed(1) + ', ' + s2.hi.toFixed(1) + ']</td></tr>').join('') + '</table>';\nif (flagged.length) {\n  html += '<h3 style=\"color:#c5221f;\">Flagged rows (' + flagged.length + ')</h3><table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">' +\n   '<tr style=\"background:#fce8e6;\"><th align=\"left\">Row</th><th align=\"left\">Why</th></tr>' +\n   flagged.slice(0, 20).map(f => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>#' + f.row + '</td><td>' + esc(f.reasons.join('; ')) + '</td></tr>').join('') + '</table>' +\n   (flagged.length > 20 ? '<p>+' + (flagged.length - 20) + ' more rows flagged.</p>' : '');\n} else html += '<p style=\"color:#188038;\">No anomalies beyond the fences. Clean data.</p>';\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Duplicate rows: ' + dups.length + ' &middot; missing cells: ' + missing +\n '. Method: z-score > 2.5 OR outside [Q1-3IQR, Q3+3IQR].</p></div>';\nreturn [{ json: { ok: true, rows: data.length, flaggedCount: flagged.length, flagged: flagged.slice(0, 20), stats,\n  dupRows: dups.length, missing, html,\n  subject: 'CSV anomaly report: ' + flagged.length + ' flagged / ' + data.length + ' rows' } }];"
+      },
+      "id": "edc0e59f-2d2a-4979-8de0-138c3ab481d3",
+      "name": "Anomaly Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: $json.ok, rows: $json.rows, flagged: $json.flaggedCount, duplicates: $json.dupRows, missing: $json.missing }) }}",
+        "options": {}
+      },
+      "id": "4a0c44bf-8baf-4bf2-aa61-7b9a06414561",
+      "name": "Respond Summary",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4d5826d6-b4f7-4385-9f25-3ee2c97d55e9",
+              "leftValue": "={{ $json.flaggedCount }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9086e46d-7986-423d-a188-e5e6479bb7cc",
+      "name": "Anomalies Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a7cf4d51-6602-4f47-8ba4-e3895c2974e8",
+      "name": "Send Anomaly Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        460
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /csv-anomaly": {
+      "main": [
+        [
+          {
+            "node": "Anomaly Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anomaly Engine": {
+      "main": [
+        [
+          {
+            "node": "Respond Summary",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Anomalies Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anomalies Found?": {
+      "main": [
+        [
+          {
+            "node": "Send Anomaly Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

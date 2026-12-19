@@ -1,0 +1,268 @@
+{
+  "name": "Ankur Original: Portfolio Drift Guard",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "10 10 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "1e991da3-7539-4f9b-bb5e-cf1f42de7918",
+      "name": "Weekdays 3:40 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// EDIT ME: your holdings. shares = units you own; target = desired weight (fractions sum to 1).\nconst HOLDINGS = [\n  { symbol: 'RELIANCE.NS', shares: 20, target: 0.30 },\n  { symbol: 'TCS.NS', shares: 10, target: 0.25 },\n  { symbol: 'HDFCBANK.NS', shares: 15, target: 0.25 },\n  { symbol: 'ITC.NS', shares: 100, target: 0.20 }\n];\nreturn HOLDINGS.map(h => ({ json: h }));"
+      },
+      "id": "d16d902e-0d25-4c89-8d4a-cadfa2b45be2",
+      "name": "Holdings Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent($json.symbol) + '?interval=1d&range=5d' }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "3076562b-f1ea-4e21-ace5-ab7dd05bdc31",
+      "name": "Fetch Live Quote",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compute current weights from live prices, drift vs target, and rebalancing deltas.\nconst prices = {};\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  const r = j.chart && j.chart.result && j.chart.result[0];\n  const sym = (j.symbol || j._symbol || '').toUpperCase();\n  if (r && r.meta) {\n    prices[sym] = { price: r.meta.regularMarketPrice, prev: r.meta.chartPreviousClose || r.meta.previousClose };\n  }\n}\nconst cfg = $getWorkflowStaticData('global').holdings || [];\nconst PORT_VALUE = Number($getWorkflowStaticData('global').portValue || 500000); // Rs, EDIT ME\nlet invested = 0;\nconst rows = [];\nfor (const h of cfg) {\n  const p = prices[h.symbol.toUpperCase()];\n  if (!p || !p.price) { rows.push({ symbol: h.symbol, error: 'no price returned', skip: true }); continue; }\n  const value = h.shares * p.price;\n  invested += value;\n  rows.push({ symbol: h.symbol, price: p.price, prev: p.prev, value,\n    dayChg: p.prev ? ((p.price - p.prev) / p.prev) : null, target: h.target, shares: h.shares });\n}\nconst driftRows = [];\nlet alerts = [];\nfor (const r of rows) {\n  if (r.skip) { alerts.push(r.symbol + ': price fetch failed'); continue; }\n  const curW = invested > 0 ? r.value / invested : 0;\n  const drift = curW - r.target;\n  r.curW = curW; r.drift = drift;\n  r.deltaShares = r.price ? Math.round((-drift * invested) / r.price) : 0; // + = buy, - = sell\n  if (Math.abs(drift) >= 0.03) alerts.push(r.symbol + ' drifted ' + (drift * 100).toFixed(1) + 'pp (' +\n    (drift > 0 ? 'sell ' : 'buy ') + Math.abs(r.deltaShares) + ' sh)');\n  driftRows.push(r);\n}\nconst totalValue = invested > 0 ? invested : PORT_VALUE;\nconst friday = new Date().getDay() === 5;\nconst sendAlert = alerts.length > 0;\nconst html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\">' +\n '<h2 style=\"color:#202124;\">Portfolio drift check</h2>' +\n '<p style=\"color:#5f6368;\">Portfolio value (shares x live close): Rs ' + totalValue.toLocaleString('en-IN') +\n ' &middot; alert threshold: 3.0 percentage points vs target weight.</p>' +\n '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">' +\n '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Symbol</th><th align=\"right\">Price</th><th align=\"right\">Now wt</th><th align=\"right\">Target</th><th align=\"right\">Drift</th><th align=\"right\">Action</th></tr>' +\n driftRows.map(r => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + r.symbol + '</td><td align=\"right\">' + (r.price ? 'Rs ' + r.price.toFixed(2) : '-') +\n   '</td><td align=\"right\">' + (r.curW != null ? (r.curW * 100).toFixed(1) + '%' : '-') + '</td><td align=\"right\">' + ((r.target || 0) * 100).toFixed(0) + '%' +\n   '</td><td align=\"right\" style=\"color:' + (r.drift >= 0 ? '#188038' : '#c5221f') + ';\">' + (r.drift != null ? (r.drift * 100).toFixed(1) + 'pp' : '-') +\n   '</td><td align=\"right\">' + (r.deltaShares > 0 ? 'buy ' + r.deltaShares : (r.deltaShares < 0 ? 'sell ' + Math.abs(r.deltaShares) : 'hold')) + '</td></tr>').join('') +\n '</table>' +\n (alerts.length ? '<p style=\"color:#c5221f;\"><b>Alerts:</b><br>' + alerts.map(a => '&bull; ' + a).join('<br>') + '</p>'\n   : '<p style=\"color:#188038;\">No drift beyond threshold. Nothing to do.</p>') +\n '<p style=\"color:#5f6368;font-size:12px;\">Prices: Yahoo chart endpoint (no key). Edit HOLDINGS and PORT_VALUE in the config node.</p></div>';\nreturn [{ json: { sendAlert, sendRecap: friday, alerts, driftRows, html,\n  subject: (sendAlert ? 'PORTFOLIO ALERT: ' + alerts.length + ' drift' + (alerts.length > 1 ? 's' : '') : 'Portfolio calm: no drift beyond 3pp') } }];"
+      },
+      "id": "bc0a8ea9-1dc0-4fcf-953e-ade4cb081219",
+      "name": "Compute Drift",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "db6f53c6-bbc0-4bd9-b2df-5db1cb5e6a99",
+              "leftValue": "={{ $json.sendAlert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ed787845-68d9-4c58-a7c7-da3a54937a9c",
+      "name": "Drift Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "33efba5c-e6dd-4fd8-a694-e403a163d41f",
+      "name": "Send Drift Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        120
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8ede1ea5-43c6-493c-8998-f71c1a5f4607",
+              "leftValue": "={{ $json.sendRecap }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2aa3a3d5-c48a-4a9f-94f2-082c92f82ddb",
+      "name": "Friday Recap?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ 'Weekly portfolio recap - ' + $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "69d72023-26ca-453a-8e9a-a43fc3df7bee",
+      "name": "Send Friday Recap",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        420
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Weekdays 3:40 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Holdings Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Holdings Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch Live Quote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Live Quote": {
+      "main": [
+        [
+          {
+            "node": "Compute Drift",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Drift": {
+      "main": [
+        [
+          {
+            "node": "Drift Alert?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Friday Recap?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drift Alert?": {
+      "main": [
+        [
+          {
+            "node": "Send Drift Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday Recap?": {
+      "main": [
+        [
+          {
+            "node": "Send Friday Recap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

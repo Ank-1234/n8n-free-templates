@@ -1,0 +1,255 @@
+{
+  "name": "Ankur Original: FAQ Autoresponder (No-Key NLP)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "faq-answer",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a8b5f814-10f7-45b5-8380-7fa6b0f6e304",
+      "name": "POST /faq-answer",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "2e7615eb-2b69-47c2-ab4c-d3c288414b05"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deterministic FAQ matcher: IDF-lite keyword scoring, no API key, no LLM.\n// EDIT ME: your real questions and answers.\nconst FAQS = [\n  { q: 'What are your fees?', a: 'Fees depend on the service tier. Basic audits start at Rs 5,000; full compliance retainers are custom. Share your scope and we quote within 2 working days.', kw: ['fee', 'fees', 'price', 'pricing', 'cost', 'charge', 'rate'] },\n  { q: 'What is your refund policy?', a: 'Refunds are available within 7 days of invoice if no work has started. Write to us with the invoice number and reason.', kw: ['refund', 'cancel', 'money back', 'return'] },\n  { q: 'How do I book a consultation?', a: 'Pick a slot on the booking link in our email signature, or reply with two preferred times and we confirm within a day.', kw: ['book', 'appointment', 'consultation', 'meeting', 'schedule', 'slot'] },\n  { q: 'Where are you located?', a: 'We operate remotely across India with a registered office in Pune. Visits are by appointment only.', kw: ['location', 'address', 'office', 'where', 'located', 'visit'] },\n  { q: 'What documents do you need onboarding?', a: 'PAN, GSTIN, latest 12-month bank statement, and incorporation certificate. We send a secure upload link after the first call.', kw: ['document', 'documents', 'kyc', 'onboarding', 'upload', 'require'] },\n  { q: 'Do you handle GST filings?', a: 'Yes: GSTR-1, GSTR-3B, annual returns and notice replies. Monthly plans start from Rs 2,500.', kw: ['gst', 'gstr', 'filing', 'returns', 'tax'] },\n  { q: 'How fast do you reply?', a: 'Within one working day on email, same day on WhatsApp during business hours (Mon-Sat 9:30 AM-7:00 PM IST).', kw: ['reply', 'response', 'fast', 'time', 'when', 'hours'] },\n  { q: 'Is my data safe with you?', a: 'Data stays encrypted in transit and at rest, is never shared with third parties, and is deleted 90 days after engagement closure on request.', kw: ['safe', 'secure', 'privacy', 'data', 'confidential'] }\n];\nconst b = $input.first().json.body || $input.first().json || {};\nconst question = String(b.question || '').trim();\nif (!question) return [{ json: { ok: false, error: 'send {\"question\": \"...\"} (and optionally {\"email\": \"...\", \"name\": \"...\"})' } }];\n// tokenize: lowercase words, drop 2-letter stopwords\nconst STOP = new Set(['the', 'a', 'an', 'is', 'are', 'do', 'you', 'your', 'for', 'of', 'to', 'and', 'in', 'on', 'what', 'how', 'i', 'we', 'it', 'my', 'can']);\nconst toks = text => String(text).toLowerCase().replace(/[^a-z0-9\\s]/g, ' ').split(/\\s+/).filter(t => t.length > 2 && !STOP.has(t));\nconst qt = toks(question);\n// document frequency across the bank for IDF-lite weighting\nconst df = {};\nfor (const f of FAQS) for (const t of new Set(toks(f.q + ' ' + f.kw.join(' ')))) df[t] = (df[t] || 0) + 1;\nconst N = FAQS.length;\nconst scored = FAQS.map(f => {\n  const ft = new Set(toks(f.q + ' ' + f.kw.join(' ')));\n  let score = 0; const hits = [];\n  for (const t of qt) {\n    if (ft.has(t)) { const w = Math.log(1 + N / (1 + (df[t] || 1))); score += w; hits.push(t); }\n  }\n  return { q: f.q, a: f.a, score: Number(score.toFixed(3)), hits };\n}).sort((a, b) => b.score - a.score);\nconst best = scored[0];\nconst THRESHOLD = 0.5;\nconst escalate = !best || best.score < THRESHOLD;\nconst email = String(b.email || '').trim();\nconst from = String(b.name || 'Someone').slice(0, 60);\nreturn [{ json: { ok: true, question, email, from, match: escalate ? null : { q: best.q, a: best.a },\n  confidence: best ? best.score : 0, escalate, runnerUp: scored[1] ? scored[1].q : null } }];"
+      },
+      "id": "af9de26e-ac59-43a8-8556-2e7772043649",
+      "name": "Answer Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep an audit trail of the last 200 answered questions in workflow state.\nconst s = $getWorkflowStaticData('global');\ns.audit = s.audit || [];\ns.audit.push({ t: new Date(Date.now() + 19800000).toISOString(), q: $input.first().json.question,\n  match: $input.first().json.match ? $input.first().json.match.q : '(escalated)', conf: $input.first().json.confidence });\nif (s.audit.length > 200) s.audit = s.audit.slice(-200);\nreturn [];"
+      },
+      "id": "11ffeef7-418a-4484-bd8c-a40b60271080",
+      "name": "Audit Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, escalated: $json.escalate, confidence: $json.confidence, answer: $json.match ? $json.match.a : null }) }}",
+        "options": {}
+      },
+      "id": "36ad89f4-3b2f-460c-8c07-660484f31746",
+      "name": "Respond Answer",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "dff38627-e61e-47d5-a005-1516616fb0cd",
+              "leftValue": "={{ $json.escalate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4f07351b-32a6-4bb9-b828-9d0c69842e75",
+      "name": "Escalate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ 'FAQ bot needs you: ' + $json.question.slice(0, 60) }}",
+        "emailType": "text",
+        "message": "={{ 'A question fell below the auto-answer confidence threshold (' + $json.confidence + '/1.0).\\n\\nQuestion: ' + $json.question + '\\nReply-to email: ' + ($json.email || '(none given)') + '\\n\\nAnswer it yourself or raise the bank coverage in the Answer Engine node.' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "88fb4781-89f5-46ed-b701-0614c2ba10cd",
+      "name": "Notify You",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        460
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "865d6d1d-00e7-4fbf-b8da-21ca508b9ffd",
+              "leftValue": "={{ $json.email.length > 5 && !$json.escalate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d4a9a9ac-8466-4ade-b893-8d0a013d7aed",
+      "name": "Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ 'Re: your question' }}",
+        "emailType": "text",
+        "message": "={{ 'Hi ' + $json.from + ',\\n\\n' + $json.match.a + '\\n\\nIf this did not cover your question, reply here and we will follow up within a working day.\\n' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "497a38b8-0272-44f1-b920-efcd5ee7bea3",
+      "name": "Send Auto Answer",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1120,
+        620
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /faq-answer": {
+      "main": [
+        [
+          {
+            "node": "Answer Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Engine": {
+      "main": [
+        [
+          {
+            "node": "Audit Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Log": {
+      "main": [
+        [
+          {
+            "node": "Respond Answer",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Escalate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate?": {
+      "main": [
+        [
+          {
+            "node": "Notify You",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Send Auto Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

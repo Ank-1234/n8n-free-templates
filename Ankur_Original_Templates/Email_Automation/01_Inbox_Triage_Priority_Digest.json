@@ -1,0 +1,290 @@
+{
+  "name": "Ankur Original: Inbox Triage + Priority Digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "f3ee1728-7e3a-4b0c-b93a-e6221c641648",
+      "name": "Every Day 8:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "limit": 25,
+        "filter": {
+          "q": "is:unread newer_than:2d"
+        },
+        "options": {}
+      },
+      "id": "3a29a45b-cea4-43d3-b138-edd37dfd66be",
+      "name": "Fetch Unread Mail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Triage Engine: rule-based inbox classification (no LLM key needed).\n// Output: one item per mail with {cat, score, alert, subject, from, snippet, isNoise}\nconst VIP = ['ceo@', 'founder@', 'investor', 'registrar@', 'placement@', 'tnp@', 'dean@'];\nconst NOISE = ['newsletter', 'noreply', 'no-reply', 'notification@', 'promo', 'digest@', 'unsubscribe', 'marketing', 'updates@'];\nconst MONEY = /invoice|payment|due|receipt|bill|refund|subscription|renew|emi|fee/i;\nconst URGENT = /\\b(urgent|asap|immediately|deadline|today|expires?|last date|action required)\\b/i;\n\nconst out = [];\nfor (const it of $input.all()) {\n  const j = it.json || {};\n  const h = j.headers || {};\n  const from = String(j.from || h.From || h.from || '(unknown from)');\n  const subject = String(j.subject || h.Subject || h.subject || '(no subject)');\n  const snippet = String(j.snippet || h.snippet || '').slice(0, 220);\n  const lf = from.toLowerCase(), ls = subject.toLowerCase();\n\n  let cat = 'HUMAN', score = 0;\n  const isNoise = NOISE.some(n => lf.includes(n) || ls.includes(n));\n  const isVip = VIP.some(v => lf.includes(v));\n  const isMoney = MONEY.test(subject) || MONEY.test(snippet);\n  const isUrgent = URGENT.test(subject);\n\n  if (isNoise) cat = 'NOISE';\n  else if (isVip) { cat = 'VIP'; score += 50; }\n  if (isMoney && !isNoise) { score += 25; if (cat !== 'VIP') cat = 'MONEY'; }\n  if (isUrgent) { score += 30; }\n  if (snippet && snippet.length > 40 && cat === 'HUMAN') score += 10;\n  const alert = cat === 'VIP' || (isUrgent && !isNoise);\n\n  out.push({ json: { id: j.id || j.threadId || null, from, subject, snippet, cat, score, alert, isNoise,\n    date: j.date || h.Date || h.date || '' } });\n}\nreturn out;"
+      },
+      "id": "203fdbe1-3391-41b9-a1be-2fd96eb3ea87",
+      "name": "Triage Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e2f1ad61-bec2-4272-ba1b-136f14f5026f",
+              "leftValue": "={{ $json.alert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cde7ae22-339d-428a-b1d4-e34c5ed1b27b",
+      "name": "VIP Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ 'VIP mail: ' + $json.subject.slice(0, 60) }}",
+        "emailType": "text",
+        "message": "={{ 'From: ' + $json.from + '\\n\\nSubject: ' + $json.subject + '\\n\\n' + $json.snippet + '\\n\\n(From your 8 AM inbox triage, flagged as VIP/urgent.)' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "73ab66d5-cabb-4eec-b306-d59800dc5c86",
+      "name": "VIP Immediate Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1120,
+        120
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build one combined HTML digest of everything worth reading today.\nconst items = $input.all().map(i => i.json).filter(m => !m.isNoise);\nconst byCat = { VIP: [], MONEY: [], HUMAN: [] };\nfor (const m of items) (byCat[m.cat] || byCat.HUMAN).push(m);\nbyCat.HUMAN.sort((a, b) => b.score - a.score);\n\nconst colors = { VIP: '#1a73e8', MONEY: '#b7791f', HUMAN: '#188038' };\nconst esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nfunction table(rows, label) {\n  if (!rows.length) return '';\n  let t = '<h3 style=\"margin:16px 0 6px;color:' + colors[label] + ';\">' + label + ' (' + rows.length + ')</h3>';\n  t += '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">';\n  t += '<tr style=\"background:#f1f3f4;\"><th align=\"left\">From</th><th align=\"left\">Subject</th><th align=\"left\">Why</th></tr>';\n  for (const r of rows) {\n    const why = [];\n    if (r.cat === 'VIP') why.push('VIP sender');\n    if (r.cat === 'MONEY') why.push('money word');\n    if (/\\b(urgent|asap|immediately|deadline|today|expires?|last date|action required)\\b/i.test(r.subject)) why.push('urgent word');\n    t += '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(r.from.slice(0, 34)) + '</td><td><b>' +\n         esc(r.subject.slice(0, 70)) + '</b></td><td>' + esc(why.join(', ') || 'score ' + r.score) + '</td></tr>';\n  }\n  return t + '</table>';\n}\n\nconst vip = byCat.VIP.length, money = byCat.MONEY.length, human = byCat.HUMAN.length;\nconst total = vip + money + human;\nif (total === 0) {\n  return [{ json: { send: false, subject: '', html: '' } }];\n}\nconst html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\">' +\n  '<h2 style=\"color:#202124;\">Inbox triage digest</h2>' +\n  '<p style=\"color:#5f6368;\">' + total + ' mails worth your time. VIP ' + vip +\n  ' &middot; money ' + money + ' &middot; human ' + human + '.</p>' +\n  table(byCat.VIP, 'VIP') + table(byCat.MONEY, 'MONEY') + table(byCat.HUMAN, 'HUMAN') +\n  '<p style=\"color:#5f6368;font-size:12px;margin-top:18px;\">Rule-based triage, no AI keys needed. ' +\n  'Edit the VIP / NOISE lists in the Triage Engine node.</p></div>';\nreturn [{ json: { send: true,\n  subject: 'Inbox triage: ' + total + ' to read (VIP ' + vip + ', money ' + money + ')',\n  html: html } }];"
+      },
+      "id": "64ceb5c2-e136-4e5f-9d8d-cd603d65f254",
+      "name": "Build Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7c11a8d6-cb45-4a9e-a1ac-ad7f24544c6d",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "33cf090d-7adf-4df9-a9aa-efe5eb3475d8",
+      "name": "Anything To Read?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "25dabc67-5959-4e38-8e51-f239e8b82fd1",
+      "name": "Send Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        400
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record run stats in workflow state so you can see the last triage summary later.\nconst s = $getWorkflowStaticData('global');\nconst items = $input.all().map(i => i.json);\ns.lastRun = new Date().toISOString();\ns.lastCounts = { total: items.length, vip: items.filter(m => m.cat === 'VIP').length,\n  money: items.filter(m => m.cat === 'MONEY').length, noise: items.filter(m => m.isNoise).length };\nreturn [];"
+      },
+      "id": "1c9b173a-2424-4d03-be80-6f37e6c1f2cc",
+      "name": "Record Run Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        580
+      ]
+    }
+  ],
+  "connections": {
+    "Every Day 8:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Fetch Unread Mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Unread Mail": {
+      "main": [
+        [
+          {
+            "node": "Triage Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Triage Engine": {
+      "main": [
+        [
+          {
+            "node": "VIP Alert?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Digest",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Record Run Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VIP Alert?": {
+      "main": [
+        [
+          {
+            "node": "VIP Immediate Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Digest": {
+      "main": [
+        [
+          {
+            "node": "Anything To Read?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Read?": {
+      "main": [
+        [
+          {
+            "node": "Send Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

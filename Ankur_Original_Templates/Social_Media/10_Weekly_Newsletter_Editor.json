@@ -1,0 +1,204 @@
+{
+  "name": "Ankur Original: Weekly Newsletter Editor",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pitch",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f3e31885-c797-4563-a657-d813691d5d3b",
+      "name": "POST /pitch",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "8785abb7-31ee-4972-8e94-177ab7e37ab3"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Park a pitch all week: POST { title, link, tag?, note? }\nconst b = $input.first().json.body || $input.first().json || {};\nconst title = String(b.title || '').trim().slice(0, 120);\nconst link = String(b.link || '').trim();\nif (!title || !/^https?:\\/\\//.test(link)) {\n  return [{ json: { ok: false, error: 'send {\"title\": \"...\", \"link\": \"https://...\", \"tag\": \"fintech|ml|re|other\", \"note\": \"optional\"}' } }];\n}\nconst s = $getWorkflowStaticData('global');\ns.queue = s.queue || [];\nif (s.queue.some(x => x.link === link)) return [{ json: { ok: false, error: 'this link is already in this week\\'s queue', queuedFor: 'this Friday 6 PM IST' } }];\ns.queue.push({ title, link, tag: String(b.tag || 'other').toLowerCase().slice(0, 20), note: String(b.note || '').slice(0, 160), added: new Date().toISOString() });\nif (s.queue.length > 100) s.queue = s.queue.slice(-80);\nreturn [{ json: { ok: true, queuedFor: 'Friday 6 PM IST', queueLength: s.queue.length, title } }];"
+      },
+      "id": "b78e97d3-a55f-498b-b101-c6b042e5c398",
+      "name": "Validate + Park",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "0625de9f-3f66-44cc-bd9d-f88b35ead170",
+      "name": "Respond Queued",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 12 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "64ae2ee2-2b19-4ad2-aef6-44a7d8db45f8",
+      "name": "Friday 6:00 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compose the Friday newsletter draft from the week's queue, archive it, clear the queue.\nconst s = $getWorkflowStaticData('global');\nconst queue = s.queue || [];\nif (!queue.length) return [{ json: { send: false } }];\nconst TAG_TITLES = { fintech: 'Fintech & Compliance', ml: 'ML & Data', re: 'Reverse Engineering', other: 'Worth a Look' };\nconst groups = {};\nfor (const it of queue) (groups[it.tag] = groups[it.tag] || []).push(it);\nconst TAG_COLORS = { fintech: '#1a73e8', ml: '#188038', re: '#b7791f', other: '#5f6368' };\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">This week, worth your time</h2>';\nfor (const [tag, items] of Object.entries(groups)) {\n  const label = TAG_TITLES[tag] || 'Worth a Look';\n  html += '<h3 style=\"color:' + (TAG_COLORS[tag] || '#5f6368') + ';\">' + label + '</h3><ul>';\n  for (const it of items) {\n    html += '<li><a href=\"' + it.link + '\"><b>' + it.title.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</b></a>' +\n      (it.note ? '<br><span style=\"color:#5f6368;font-size:13px;\">' + it.note.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</span>' : '') + '</li>';\n  }\n  html += '</ul>';\n}\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Draft compiled from ' + queue.length + ' item' + (queue.length === 1 ? '' : 's') +\n ' parked through the week. Review, edit, then send from your own account.</p></div>';\n// archive the week, clear the queue\ns.archive = s.archive || [];\ns.archive.push({ week: new Date().toISOString().slice(0, 10), items: queue });\nif (s.archive.length > 26) s.archive = s.archive.slice(-26);\ns.queue = [];\nreturn [{ json: { send: true, count: queue.length, html,\n  subject: 'Newsletter draft (' + queue.length + ' items) - review before sending' } }];"
+      },
+      "id": "3bd1284b-03e0-4308-8883-d1c71e7c31f9",
+      "name": "Compose Newsletter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "55146b35-7083-43f3-ad19-9b1fbd115988",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4083804b-3087-4e9b-bbab-78a325a3dd45",
+      "name": "Anything Queued?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "74d15fed-2192-4848-a0da-fa7a45099267",
+      "name": "Send Draft to You",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /pitch": {
+      "main": [
+        [
+          {
+            "node": "Validate + Park",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Park": {
+      "main": [
+        [
+          {
+            "node": "Respond Queued",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 6:00 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Compose Newsletter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Newsletter": {
+      "main": [
+        [
+          {
+            "node": "Anything Queued?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything Queued?": {
+      "main": [
+        [
+          {
+            "node": "Send Draft to You",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

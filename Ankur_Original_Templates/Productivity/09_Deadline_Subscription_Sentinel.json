@@ -1,0 +1,161 @@
+{
+  "name": "Ankur Original: Deadline + Subscription Sentinel",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "4f77fb37-03a6-423e-9a15-d7ebede9e616",
+      "name": "Daily 7:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// EDIT ME: deadlines and subscriptions. kind: 'subscription' | 'deadline'; cost shown for subscriptions.\nconst ITEMS = [\n  { name: 'MBA FinTech last exam', due: '2027-01-03', kind: 'deadline' },\n  { name: 'Jira Premium trial lapses', due: '2026-12-28', kind: 'subscription', cost: 'USD 19.60/mo (do not renew)' },\n  { name: 'SAP server access purchase', due: '2027-01-04', kind: 'deadline', cost: 'Rs 500' },\n  { name: 'Cloudflare free plan review', due: '2027-01-15', kind: 'subscription', cost: 'Rs 0' },\n  { name: 'Semester fee payment', due: '2027-01-20', kind: 'deadline', cost: 'Rs 0 (check actuals)' }\n];\nreturn ITEMS.map(i => ({ json: i }));"
+      },
+      "id": "7d35f852-5309-4b1a-8b4a-952e991354a2",
+      "name": "Deadlines Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Tier each item by days left, remember alerted tiers so nothing repeats, roll up costs.\nconst s = $getWorkflowStaticData('global');\ns.tierAlerted = s.tierAlerted || {};\nconst IST_OFFSET = 19800000;\nconst today = new Date(Date.now() + IST_OFFSET);\nconst todayIso = today.toISOString().slice(0, 10);\nconst istHour = today.getHours();\nconst isFriday6pm = today.getUTCDay() === 5 && istHour === 18;\nconst items = $input.all().map(i => i.json);\nlet alerts = []; let rows = []; let monthCost = 0;\nfor (const it of items) {\n  const due = new Date(it.due + 'T00:00:00Z');\n  const todayZ = new Date(todayIso + 'T00:00:00Z');\n  const daysLeft = Math.round((due - todayZ) / 86400000);\n  let tier = null;\n  if (daysLeft < 0) tier = 'PASSED';\n  else if (daysLeft === 0) tier = 'T0';\n  else if (daysLeft <= 3) tier = 'T3';\n  else if (daysLeft <= 7) tier = 'T7';\n  else if (daysLeft <= 14) tier = 'T14';\n  else if (daysLeft <= 30) tier = 'T30';\n  rows.push({ name: it.name, due: it.due, daysLeft, tier, kind: it.kind, cost: it.cost || '' });\n  if (it.kind === 'subscription' && daysLeft >= 0 && daysLeft <= 30) monthCost += Number(String(it.cost || '').replace(/[^\\d.]/g, '')) || 0;\n  const prior = s.tierAlerted[it.name];\n  const rank = { T0: 0, T3: 1, T7: 2, T14: 3, T30: 4, PASSED: -1 };\n  const isNew = tier && (prior === undefined || (rank[tier] !== undefined && rank[tier] < rank[prior]) || tier === 'PASSED');\n  if (tier && tier !== 'T30' && isNew && !isFriday6pm) {\n    alerts.push((tier === 'PASSED' ? 'PASSED: ' : tier === 'T0' ? 'TODAY: ' : 'In ' + daysLeft + ' days: ') + it.name + ' (due ' + it.due + (it.cost ? ', ' + it.cost : '') + ')');\n  }\n  if (tier) s.tierAlerted[it.name] = tier;\n}\nconst sendAlert = alerts.length > 0 || isFriday6pm;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Deadlines & subscriptions</h2>' +\n (alerts.length ? '<p style=\"color:#c5221f;\"><b>Needs attention:</b></p><ul>' + alerts.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>' : '<p style=\"color:#188038;\">All clear today.</p>') +\n '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Item</th><th align=\"left\">Due</th><th align=\"right\">Days left</th><th align=\"left\">Cost</th></tr>' +\n rows.sort((a, b) => a.daysLeft - b.daysLeft).map(r => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(r.name) + '</td><td>' + r.due +\n '</td><td align=\"right\" style=\"color:' + (r.daysLeft <= 3 ? '#c5221f' : '#202124') + ';\">' + r.daysLeft + '</td><td>' + esc(r.cost) + '</td></tr>').join('') + '</table>' +\n '<p style=\"color:#5f6368;font-size:12px;\">Subscription cost due within 30 days: Rs ' + monthCost.toLocaleString('en-IN') +\n '. Tiers: today, 3, 7, 14, 30 days; each tier alerts once.</p></div>';\nreturn [{ json: { sendAlert, alerts, rows, html, monthCost,\n  subject: (alerts.length ? 'DEADLINE ALERT: ' + alerts.length + ' item' + (alerts.length > 1 ? 's' : '') : 'Deadlines: all clear (weekly view)') } }];"
+      },
+      "id": "48066c2e-e025-4260-bf99-44196ff7a002",
+      "name": "Tier Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6025b79f-3345-4b0e-95a5-f98121c4be3b",
+              "leftValue": "={{ $json.sendAlert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2f50209b-8438-4d31-adcb-9edd3adc17e2",
+      "name": "Anything To Say?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "f0a489ce-9cd6-4636-8781-d126786cbd46",
+      "name": "Send Deadline Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Deadlines Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deadlines Config": {
+      "main": [
+        [
+          {
+            "node": "Tier Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier Engine": {
+      "main": [
+        [
+          {
+            "node": "Anything To Say?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Say?": {
+      "main": [
+        [
+          {
+            "node": "Send Deadline Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

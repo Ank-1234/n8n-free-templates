@@ -1,0 +1,159 @@
+{
+  "name": "Ankur Original: Worklog Standup Bot + Streak",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "worklog",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3f55e8cb-f8bb-4ab6-81b6-50288b176b63",
+      "name": "POST /worklog",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "c903e761-9fc5-4d26-92f7-273748a772be"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Store a worklog entry: POST { day?: 'YYYY-MM-DD', done: [], plan: [], blockers: [] }\nconst b = $input.first().json.body || $input.first().json || {};\nconst day = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.day || '') ? b.day : new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst entry = { day, done: (b.done || []).map(String), plan: (b.plan || []).map(String), blockers: (b.blockers || []).map(String) };\nif (!entry.done.length && !entry.plan.length && !entry.blockers.length) {\n  return [{ json: { ok: false, error: 'nothing to log: send done[], plan[] or blockers[]' } }];\n}\nconst s = $getWorkflowStaticData('global');\ns.worklog = s.worklog || {};\ns.worklog[day] = entry; // same day overwrites, latest wins\nconst days = Object.keys(s.worklog).sort();\nif (days.length > 180) { for (const d of days.slice(0, days.length - 180)) delete s.worklog[d]; }\nreturn [{ json: { ok: true, stored: entry, daysLogged: Object.keys(s.worklog).length } }];"
+      },
+      "id": "57023ca0-b5b1-4862-8ab2-0840bddd0062",
+      "name": "Validate + Store",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "3655d133-6920-41a2-9833-45138ad8e5b8",
+      "name": "Respond Stored",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 3 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "9548fd04-2448-4ff2-8cbe-68c7afc78fe0",
+      "name": "Weekdays 9:15 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compile the 9:15 AM standup: yesterday's entry, today's plan, blockers, streak.\nconst s = $getWorkflowStaticData('global');\nconst log = s.worklog || {};\nconst iso = d => new Date(d.getTime() + 19800000).toISOString().slice(0, 10);\nconst today = iso(new Date());\nconst y = new Date(); y.setDate(y.getDate() - 1);\nconst yday = iso(y);\nconst td = log[today], yd = log[yday];\n// streak: consecutive weekdays (IST) with entries, counting back from yesterday\nlet streak = 0;\nconst cur = new Date(); cur.setDate(cur.getDate() - 1);\nwhile (log[iso(cur)] && cur.getUTCDay() !== 0 && cur.getUTCDay() !== 6) { streak++; cur.setDate(cur.getDate() - 1); }\nconst list = (a, color) => (a && a.length) ? '<ul style=\"margin:4px 0;\">' + a.map(x => '<li style=\"color:' + color + ';\">' +\n  String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</li>').join('') + '</ul>' : '<p style=\"color:#9aa0a6;\">(nothing logged)</p>';\nconst html = '<div style=\"font-family:Arial,sans-serif;max-width:600px;\"><h2 style=\"color:#202124;\">Standup ' + today + '</h2>' +\n '<p style=\"color:#1a73e8;\"><b>Streak: ' + streak + ' weekday' + (streak === 1 ? '' : 's') + ' logged in a row</b>' +\n (streak >= 5 ? ' - on fire' : (streak === 0 ? ' - log yesterday today to restart it' : '')) + '</p>' +\n '<h3 style=\"color:#188038;\">Yesterday (' + yday + ')</h3>' + list(yd && yd.done, '#202124') +\n '<h3 style=\"color:#1a73e8;\">Today</h3>' + list(td && td.plan, '#202124') +\n '<h3 style=\"color:#c5221f;\">Blockers</h3>' + list((td && td.blockers) || (yd && yd.blockers), '#c5221f') +\n '<p style=\"color:#5f6368;font-size:12px;\">POST your day to the /worklog webhook; this compiles it at 9:15 AM IST on weekdays.</p></div>';\nreturn [{ json: { send: true, subject: 'Standup ' + today + ': streak ' + streak, html } }];"
+      },
+      "id": "e5ce4c45-3200-46a7-861b-0062c05abe50",
+      "name": "Compile Standup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "2979f57a-83ef-475d-b33c-1e1a8cef3aef",
+      "name": "Send Standup",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /worklog": {
+      "main": [
+        [
+          {
+            "node": "Validate + Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Store": {
+      "main": [
+        [
+          {
+            "node": "Respond Stored",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekdays 9:15 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Compile Standup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compile Standup": {
+      "main": [
+        [
+          {
+            "node": "Send Standup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

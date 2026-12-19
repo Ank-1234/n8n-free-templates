@@ -1,0 +1,224 @@
+{
+  "name": "Ankur Original: Expense Logger + Budget Caps",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "expense-log",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6621fb76-224c-4688-818a-48f33e6ee2f8",
+      "name": "POST /expense-log",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "4e4d56c7-2b5d-4a12-ad20-2fb00beafeb4"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validate an expense POST: amount, category whitelist, ISO date, idempotency key.\nconst b = $input.first().json.body || $input.first().json || {};\nconst CATS = ['food', 'travel', 'rent', 'shopping', 'utilities', 'health', 'education', 'other'];\nconst amount = Number(b.amount);\nconst category = String(b.category || '').toLowerCase().trim();\nconst date = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.date || '') ? b.date : new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst note = String(b.note || '').slice(0, 140);\nconst errors = [];\nif (!(amount > 0 && amount < 10000000)) errors.push('amount must be a positive number');\nif (!CATS.includes(category)) errors.push('category must be one of: ' + CATS.join(', '));\n// djb2-style key (no crypto needed in n8n Code nodes)\nconst key = (b.amount + '|' + category + '|' + date + '|' + note).split('').reduce((a, c) => (((a << 5) + a) + c.charCodeAt(0)) & 0xffffffff, 5381).toString(16);\nconst s = $getWorkflowStaticData('global');\ns.seenKeys = s.seenKeys || {};\nconst now = Date.now();\nfor (const k of Object.keys(s.seenKeys)) if (now - s.seenKeys[k] > 86400000) delete s.seenKeys[k];\nconst dup = s.seenKeys[key] != null;\nif (dup) errors.push('duplicate within 24h (same amount/category/date/note)');\nif (errors.length) return [{ json: { ok: false, errors, key } }];\ns.seenKeys[key] = now;\nreturn [{ json: { ok: true, expense: { amount, category, date, note, key } } }];"
+      },
+      "id": "944162c3-3e9e-4184-9069-f0d66b3bef49",
+      "name": "Validate Expense",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b68b77b1-bb2d-4887-9967-ad5108e9493c",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "719e25a0-c0a5-4b56-b279-52ee3d27ae9b",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Append to the ledger, compute month totals per category, warn past 80% of cap.\nconst s = $getWorkflowStaticData('global');\ns.ledger = s.ledger || [];\nif (s.ledger.length > 5000) s.ledger = s.ledger.slice(-3000);\nconst e = $input.first().json.expense;\ns.ledger.push(e);\n// EDIT ME: monthly caps in Rs\nconst CAPS = { food: 8000, travel: 5000, rent: 15000, shopping: 5000, utilities: 3000, health: 3000, education: 5000, other: 3000 };\nconst month = e.date.slice(0, 7);\nconst totals = {};\nfor (const x of s.ledger) if (x.date.slice(0, 7) === month) totals[x.category] = (totals[x.category] || 0) + x.amount;\nconst spent = Object.entries(totals).reduce((a, [c, v]) => a + v, 0);\nconst warn = [];\nfor (const [c, v] of Object.entries(totals)) {\n  const cap = CAPS[c] || 5000;\n  if (v > cap) warn.push(c + ': Rs ' + v.toLocaleString('en-IN') + ' is OVER cap (Rs ' + cap + ')');\n  else if (v >= 0.8 * cap) warn.push(c + ': at ' + Math.round((v / cap) * 100) + '% of cap (Rs ' + v.toLocaleString('en-IN') + '/' + cap + ')');\n}\nreturn [{ json: { receipt: e, month, totals, spent, warn,\n  emailReceipt: true, monthTotal: spent } }];"
+      },
+      "id": "62d22866-ef2d-4ad5-8eb4-dc7a77f9b166",
+      "name": "Update Ledger + Totals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "b90dcf1f-44f5-41b6-9920-9013cae6d0bb",
+      "name": "Respond Receipt",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the HTML receipt email with this month's totals and budget warnings.\nconst j = $input.first().json;\nconst e = j.receipt;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst rows = Object.entries(j.totals).map(([c, v]) => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(c) +\n  '</td><td align=\"right\">Rs ' + v.toLocaleString('en-IN') + '</td></tr>').join('');\nconst warnHtml = (j.warn || []).length ? '<p style=\"color:#b7791f;\"><b>Budget:</b><br>' + j.warn.map(w => '&bull; ' + esc(w)).join('<br>') + '</p>' : '';\nreturn [{ json: { send: true,\n  subject: 'Expense logged: Rs ' + e.amount.toLocaleString('en-IN') + ' ' + e.category + ' (' + e.date + ')',\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:560px;\"><h2 style=\"color:#202124;\">Expense logged</h2>' +\n   '<p>' + esc(e.note || '(no note)') + '</p>' +\n   '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Category</th><th align=\"right\">This month</th></tr>' + rows +\n   '<tr><td><b>TOTAL</b></td><td align=\"right\"><b>Rs ' + j.monthTotal.toLocaleString('en-IN') + '</b></td></tr></table>' + warnHtml +\n   '<p style=\"color:#5f6368;font-size:12px;\">Ledger lives in workflow state; caps are editable in the Update Ledger node.</p></div>' } }];"
+      },
+      "id": "d13418c4-8ca3-430a-aeae-11d766a52ad5",
+      "name": "Build Receipt Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a0b577f0-419e-4f89-9ac6-7de7f85e2dae",
+      "name": "Send Receipt Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        380
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}",
+        "options": {}
+      },
+      "id": "65d93fd3-00bc-4497-8a74-0560a38fd16f",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        460
+      ]
+    }
+  ],
+  "connections": {
+    "POST /expense-log": {
+      "main": [
+        [
+          {
+            "node": "Validate Expense",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Expense": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Update Ledger + Totals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Ledger + Totals": {
+      "main": [
+        [
+          {
+            "node": "Respond Receipt",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Receipt Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Receipt Email": {
+      "main": [
+        [
+          {
+            "node": "Send Receipt Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
