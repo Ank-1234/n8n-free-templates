@@ -1,0 +1,161 @@
+{
+  "name": "Ankur Original: GST Compliance Calendar",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "30641674-0a51-44d1-baaa-3429dd63e12f",
+      "name": "Daily 8:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Indian indirect/direct compliance calendar (monthly filers). Period = previous month.\nconst RULES = [\n  { code: 'TDS payment', day: 7, feePerDay: 200, feeCap: 2000, note: 'TDS deposited by the 7th; 200/day flat u/s 234E' },\n  { code: 'GSTR-1', day: 11, feePerDay: 50, feeCap: 5000, note: 'outward supplies, 50/day (25 nil), cap 5000' },\n  { code: 'GSTR-3B', day: 20, feePerDay: 50, feeCap: 5000, note: 'summary return, 50/day (25 nil), cap 5000' },\n  { code: 'PF + ESI payment', day: 15, feePerDay: 0, feeCap: 0, note: 'interest + damages apply, not a flat fee' }\n];\nreturn RULES.map(r => ({ json: r }));"
+      },
+      "id": "3b8b1fda-26c5-4b49-b679-eda072d50f13",
+      "name": "Compliance Rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Tier each return by days left (7/3/1/today), alert once per (code, period), project late fees.\nconst s = $getWorkflowStaticData('global');\ns.gstAlerted = s.gstAlerted || {};\nconst today = new Date(Date.now() + 19800000);\nconst y = today.getUTCFullYear(), m0 = today.getUTCMonth(); // 0-based\nconst prev = new Date(Date.UTC(y, m0 - 1, 1));\nconst periodName = prev.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });\nconst rows = []; const alerts = [];\nfor (const it of $input.all()) {\n  const r = it.json;\n  let due = new Date(Date.UTC(y, m0, r.day));\n  let period = periodName; // due this month covers the previous month's period\n  let daysLeft = Math.round((due - new Date(today.toISOString().slice(0, 10) + 'T00:00:00Z')) / 86400000);\n  if (daysLeft < -10) { // well past: show next cycle instead\n    due = new Date(Date.UTC(y, m0 + 1, r.day));\n    period = new Date(Date.UTC(y, m0, 1)).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });\n    daysLeft = Math.round((due - new Date(today.toISOString().slice(0, 10) + 'T00:00:00Z')) / 86400000);\n  }\n  let tier = null;\n  if (daysLeft === 0) tier = 'T0'; else if (daysLeft === 1) tier = 'T1';\n  else if (daysLeft === 3) tier = 'T3'; else if (daysLeft === 7) tier = 'T7';\n  else if (daysLeft < 0) tier = 'OVERDUE';\n  const key = r.code + '|' + due.toISOString().slice(0, 10);\n  if (tier) {\n    const prior = s.gstAlerted[key];\n    const rank = { OVERDUE: -1, T0: 0, T1: 1, T3: 2, T7: 3 };\n    if (prior === undefined || rank[tier] < rank[prior]) {\n      const fee = daysLeft < 0 && r.feePerDay ? 'Rs ' + Math.min(r.feePerDay * Math.abs(daysLeft), r.feeCap || Infinity).toLocaleString('en-IN') + ' late fee so far' : '';\n      alerts.push((tier === 'T0' ? 'DUE TODAY: ' : tier === 'OVERDUE' ? 'OVERDUE: ' : 'In ' + daysLeft + ' days: ') + r.code + ' (' + period + ' period, due ' + due.toISOString().slice(0, 10) + ')' + (fee ? ' - ' + fee : ''));\n    }\n    s.gstAlerted[key] = tier;\n  }\n  rows.push({ code: r.code, period, due: due.toISOString().slice(0, 10), daysLeft, note: r.note });\n}\nconst isFriday = today.getUTCDay() === 5;\nif (!alerts.length && !isFriday) return [{ json: { send: false, rows } }];\nrows.sort((a, b) => a.due.localeCompare(b.due));\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true, alerts, rows,\n  subject: (alerts.length ? 'COMPLIANCE ALERT: ' + alerts.length + ' filing' + (alerts.length > 1 ? 's' : '') : 'Friday compliance view: all filings tracked'),\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Compliance calendar</h2>' +\n   (alerts.length ? '<p style=\"color:#c5221f;\"><b>Needs action:</b></p><ul>' + alerts.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>' : '<p style=\"color:#188038;\">No filing due within the alert window.</p>') +\n   '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Return</th><th align=\"left\">Period</th><th align=\"right\">Due</th><th align=\"right\">Days</th></tr>' +\n   rows.map(r => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(r.code) + '</td><td>' + esc(r.period) + '</td><td align=\"right\">' + r.due +\n   '</td><td align=\"right\" style=\"color:' + (r.daysLeft <= 3 ? '#c5221f' : '#202124') + ';\">' + r.daysLeft + '</td></tr>').join('') + '</table>' +\n   '<p style=\"color:#5f6368;font-size:12px;\">Tiers alert once each at 7/3/1/0 days. CBIC sometimes extends due dates by notification; check before relying on the fee projection. Rules editable in the config node.</p></div>' } }];"
+      },
+      "id": "968b9f6b-ab4f-4fd5-8a31-77dbfd234374",
+      "name": "Due Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1b4dd466-29b0-4c36-97f8-225720a325a6",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ecd5367f-87b1-4732-b969-540b840694f5",
+      "name": "Anything To Say?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "40486180-2a95-48c3-874e-e933a23e29fa",
+      "name": "Send Compliance Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 8:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Compliance Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compliance Rules": {
+      "main": [
+        [
+          {
+            "node": "Due Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Due Engine": {
+      "main": [
+        [
+          {
+            "node": "Anything To Say?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Say?": {
+      "main": [
+        [
+          {
+            "node": "Send Compliance Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

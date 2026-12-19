@@ -1,0 +1,269 @@
+{
+  "name": "Ankur Original: Support Ticket Triage + SLA",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "8d0dd6a2-e9f8-42e5-b06d-95b230bc62dc",
+      "name": "POST /ticket",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Classify + SLA a support ticket: POST /ticket {text, email?, name?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst text = String(b.text || b.issue || '').trim().slice(0, 2000);\nconst email = String(b.email || '').trim().toLowerCase();\nconst name = String(b.name || 'Customer').trim().slice(0, 60);\nif (!text) return [{ json: { ok: false, error: 'send {\"text\": \"what happened\", \"email\": \"...\", \"name\": \"...\"}' } }];\nconst RULES = [\n  { cat: 'urgent', hours: 4, re: /\\b(down|outage|critical|production|urgent|asap|cannot access|blocked)\\b/i },\n  { cat: 'billing', hours: 24, re: /\\b(invoice|payment|refund|charge|bill|receipt|subscription|pricing)\\b/i },\n  { cat: 'technical', hours: 48, re: /\\b(error|bug|crash|fail|broken|not working|api|timeout|slow|500)\\b/i }\n];\nlet cat = 'general', hours = 72;\nfor (const r of RULES) { if (r.re.test(text)) { cat = r.cat; hours = r.hours; break; } }\nconst s = $getWorkflowStaticData('global');\ns.tickets = s.tickets || {}; s.ticketSeq = (s.ticketSeq || 0) + 1;\nconst id = 'T' + String(s.ticketSeq).padStart(4, '0');\nconst now = Date.now();\ns.tickets[id] = { id, text, email, name, cat, slaHours: hours, opened: new Date(now).toISOString(),\n  due: new Date(now + hours * 3600000).toISOString(), status: 'open', escalated: false, warned: false };\nif (Object.keys(s.tickets).length > 800) { for (const k of Object.keys(s.tickets).slice(0, 200)) delete s.tickets[k]; }\nreturn [{ json: { ok: true, ticket: s.tickets[id] } }];"
+      },
+      "id": "b2b680e4-2e4f-42e3-82d6-836a8ced173e",
+      "name": "Classify + SLA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "09a287ad-4e6e-4d79-b3e5-5755760ac1be",
+      "name": "Respond Ticket",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-close",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ac71b079-17ec-46b9-9f48-af5f5790431c",
+      "name": "POST /ticket-close",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Close a ticket: POST /ticket-close {id, resolution?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.tickets = s.tickets || {};\nconst t = s.tickets[String(b.id || '').trim()];\nif (!t) return [{ json: { ok: false, error: 'unknown ticket id' } }];\nt.status = 'closed'; t.closedAt = new Date().toISOString();\nt.resolution = String(b.resolution || '').slice(0, 200);\nreturn [{ json: { ok: true, ticket: t } }];"
+      },
+      "id": "f42529a1-0c90-4a2e-9014-a5690c108f2c",
+      "name": "Close Ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "34ca9435-b15f-4ca0-9f33-b389542370b6",
+      "name": "Respond Closed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "e7052977-6c5b-4a45-853b-79bf110188b7",
+      "name": "Every 2 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every 2 h: warn within 2 h of SLA breach, escalate on breach (once each), Monday backlog report.\nconst s = $getWorkflowStaticData('global');\ns.tickets = s.tickets || {};\nconst now = Date.now();\nconst warns = [], breaches = [];\nfor (const t of Object.values(s.tickets)) {\n  if (t.status !== 'open') continue;\n  const dueMs = new Date(t.due).getTime();\n  if (now > dueMs && !t.escalated) { t.escalated = true; breaches.push(t); }\n  else if (now > dueMs - 7200000 && !t.warned && !t.escalated) { t.warned = true; warns.push(t); }\n}\nconst open = Object.values(s.tickets).filter(t => t.status === 'open');\nconst istDate = new Date(now + 19800000);\nconst isMonday930 = istDate.getUTCDay() === 1 && istDate.getUTCHours() === 4;\nlet report = '';\nif (isMonday930) {\n  const byCat = {};\n  for (const t of open) byCat[t.cat] = (byCat[t.cat] || 0) + 1;\n  const totalEver = Object.values(s.tickets).length || 1;\n  const esc = Object.values(s.tickets).filter(t => t.escalated).length;\n  report = '<h3 style=\"color:#202124;\">Backlog Monday</h3><p>' + open.length + ' open of ' + totalEver +\n    ' lifetime &middot; escalated ever: ' + esc + ' (' + Math.round((esc / totalEver) * 100) + '%) &middot; by category: ' +\n    Object.entries(byCat).map(([c, n]) => c + ' ' + n).join(', ') + '</p>' +\n    (open.length ? '<p>Oldest open: <b>' + open.map(t => t).sort((a, b) => a.opened.localeCompare(b.opened))[0].id + '</b> (opened ' + open.map(t => t).sort((a, b) => a.opened.localeCompare(b.opened))[0].opened.slice(0, 10) + ')</p>' : '');\n}\nif (!warns.length && !breaches.length && !report) return [{ json: { send: false } }];\nconst esc1 = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').slice(0, 110);\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Support SLA board</h2>';\nif (breaches.length) html += '<h3 style=\"color:#c5221f;\">Breached (' + breaches.length + ')</h3><ul>' +\n  breaches.map(t => '<li><b>' + t.id + '</b> [' + t.cat + '] ' + esc1(t.text) + ' - due ' + t.due.slice(0, 16) + 'Z - ' + esc1(t.name) + ' ' + (t.email || '') + '</li>').join('') + '</ul>';\nif (warns.length) html += '<h3 style=\"color:#b7791f;\">Breaching within 2 h (' + warns.length + ')</h3><ul>' +\n  warns.map(t => '<li><b>' + t.id + '</b> [' + t.cat + '] ' + esc1(t.text) + '</li>').join('') + '</ul>';\nif (report) html += report;\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">SLAs: urgent 4 h, billing 24 h, technical 48 h, general 72 h. Close tickets via POST /ticket-close {id}.</p></div>';\nreturn [{ json: { send: true, warns: warns.length, breaches: breaches.length,\n  subject: 'SLA board: ' + breaches.length + ' breached, ' + warns.length + ' about to',\n  html: html } }];"
+      },
+      "id": "973c0814-c32a-4b1b-8f3e-88e96ae495fc",
+      "name": "SLA Breach Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "107be10d-43f7-4154-b279-cd23db0c2f28",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "81f7ae84-29a2-48a1-b0ca-b807d0a6d3e1",
+      "name": "SLA News?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "3ff234eb-fc3a-4117-a9a2-e4f564883c26",
+      "name": "Send SLA Board",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /ticket": {
+      "main": [
+        [
+          {
+            "node": "Classify + SLA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify + SLA": {
+      "main": [
+        [
+          {
+            "node": "Respond Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /ticket-close": {
+      "main": [
+        [
+          {
+            "node": "Close Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Ticket": {
+      "main": [
+        [
+          {
+            "node": "Respond Closed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 2 Hours": {
+      "main": [
+        [
+          {
+            "node": "SLA Breach Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SLA Breach Check": {
+      "main": [
+        [
+          {
+            "node": "SLA News?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SLA News?": {
+      "main": [
+        [
+          {
+            "node": "Send SLA Board",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

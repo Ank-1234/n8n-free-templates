@@ -1,0 +1,158 @@
+{
+  "name": "Ankur Original: Cash Runway Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cash-flow",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f729e4fe-6f19-4a4d-9f7b-8f845815ec22",
+      "name": "POST /cash-flow",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record a cash movement: POST /cash-flow {in, out, date?, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst inflow = Number(b.in) || 0, outflow = Number(b.out) || 0;\nif (inflow <= 0 && outflow <= 0) return [{ json: { ok: false, error: 'send a positive \"in\" or \"out\" amount' } }];\nconst date = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.date || '') ? b.date : new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst s = $getWorkflowStaticData('global');\ns.cash = s.cash || [];\ns.cash.push({ date, in: inflow, out: outflow, note: String(b.note || '').slice(0, 140) });\nif (s.cash.length > 2000) s.cash = s.cash.slice(-1500);\nreturn [{ json: { ok: true, stored: { date, in: inflow, out: outflow }, entries: s.cash.length } }];"
+      },
+      "id": "b2b0450e-9011-44fc-b74a-765d4aa70889",
+      "name": "Validate + Store",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "26fea48f-c740-4af9-84dd-d7ea78f45ea9",
+      "name": "Respond Stored",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "c7194b46-dd4e-4450-8ad9-22276cc310e4",
+      "name": "Daily 8:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runway math: balance, 30-day burn, months of runway; alert under 6 months, monthly report on the 1st.\nconst s = $getWorkflowStaticData('global');\ns.cash = s.cash || [];\nconst today = new Date(Date.now() + 19800000);\nconst balance = s.cash.reduce((a, x) => a + x.in - x.out, 0);\nconst cutoff = new Date(today.getTime() - 30 * 86400000).toISOString().slice(0, 10);\nconst recent = s.cash.filter(x => x.date >= cutoff);\nconst source = recent.length >= 7 ? recent : s.cash;\nconst out30 = source.reduce((a, x) => a + x.out, 0), in30 = source.reduce((a, x) => a + x.in, 0);\nconst netBurn = out30 - in30; // monthly burn (positive = consuming cash)\nconst runwayMonths = netBurn > 0 ? balance / netBurn : null;\nconst alertOn = runwayMonths !== null && runwayMonths < 6 && s.cash.length >= 10;\nconst isFirst = today.toISOString().slice(8, 10) === '01';\nif (!alertOn && !isFirst) return [{ json: { send: false, balance, netBurn, runwayMonths } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst months = {};\nfor (const x of s.cash) { const m = x.date.slice(0, 7); months[m] = months[m] || { in: 0, out: 0 }; months[m].in += x.in; months[m].out += x.out; }\nconst mrows = Object.entries(months).sort().slice(-6);\nconst html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:' + (alertOn ? '#c5221f' : '#202124') + ';\">Cash runway</h2>' +\n '<p>Balance: <b>Rs ' + Math.round(balance).toLocaleString('en-IN') + '</b> &middot; net burn (30-day): Rs ' + Math.round(netBurn).toLocaleString('en-IN') + '/month</p>' +\n (runwayMonths !== null ? '<p style=\"font-size:18px;\">Runway: <b>' + runwayMonths.toFixed(1) + ' months</b>' +\n   (runwayMonths < 3 ? ' - act now: cut burn or raise' : runwayMonths < 6 ? ' - under the 6-month safety line' : ' - healthy') + '</p>'\n  : '<p style=\"color:#188038;\">Net positive: no burn, runway not binding.</p>') +\n '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Month</th><th align=\"right\">In</th><th align=\"right\">Out</th><th align=\"right\">Net</th></tr>' +\n mrows.map(([m, v]) => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + m + '</td><td align=\"right\">Rs ' + Math.round(v.in).toLocaleString('en-IN') +\n '</td><td align=\"right\">Rs ' + Math.round(v.out).toLocaleString('en-IN') + '</td><td align=\"right\" style=\"color:' + (v.in - v.out >= 0 ? '#188038' : '#c5221f') + ';\">Rs ' + Math.round(v.in - v.out).toLocaleString('en-IN') + '</td></tr>').join('') + '</table>' +\n '<p style=\"color:#5f6368;font-size:12px;\">POST /cash-flow {in, out, note} to record. Alert fires under 6 months of runway; full monthly report on the 1st.</p></div>';\nreturn [{ json: { send: true, balance, netBurn, runwayMonths,\n  subject: (alertOn ? 'CASH ALERT: ' + runwayMonths.toFixed(1) + ' months of runway left' : 'Monthly cash report: balance Rs ' + Math.round(balance).toLocaleString('en-IN')),\n  html: html } }];"
+      },
+      "id": "da4a63bd-42e7-4b49-abf4-cccb33d31c8e",
+      "name": "Runway Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e25bff1c-a56f-4787-999a-6d99aa24b5a0",
+      "name": "Send Runway Mail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /cash-flow": {
+      "main": [
+        [
+          {
+            "node": "Validate + Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Store": {
+      "main": [
+        [
+          {
+            "node": "Respond Stored",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Runway Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Runway Engine": {
+      "main": [
+        [
+          {
+            "node": "Send Runway Mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

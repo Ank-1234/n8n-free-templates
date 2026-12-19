@@ -1,0 +1,158 @@
+{
+  "name": "Ankur Original: Weekly KPI Business Review",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kpi",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ebfa6c17-8df4-4926-ad31-d68aabc3fb58",
+      "name": "POST /kpi",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a KPI reading: POST /kpi {metric, value, target?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst metric = String(b.metric || '').trim().slice(0, 40);\nconst value = Number(b.value);\nif (!metric || !isFinite(value)) return [{ json: { ok: false, error: 'send {\"metric\": \"revenue\", \"value\": 123}' } }];\nconst s = $getWorkflowStaticData('global');\ns.kpis = s.kpis || {};\ns.kpis[metric] = s.kpis[metric] || [];\ns.kpis[metric].push({ ts: new Date().toISOString(), value });\nif (s.kpis[metric].length > 120) s.kpis[metric] = s.kpis[metric].slice(-80);\nreturn [{ json: { ok: true, metric, value, readings: s.kpis[metric].length } }];"
+      },
+      "id": "c47178f0-9c39-4a52-9ce4-81893165e244",
+      "name": "Validate + Store",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "b109b1c0-8084-448a-a39c-9641ba9466d9",
+      "name": "Respond Kpi",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "17bf68b0-91d4-4bb6-b019-94c2f4c8256f",
+      "name": "Monday 9:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 9 AM IST: week-over-week deltas per metric vs targets, trend arrows.\nconst s = $getWorkflowStaticData('global');\ns.kpis = s.kpis || {};\n// EDIT ME: targets. '>=' means value must be >= target; '<=' means <=.\nconst TARGETS = { revenue: { op: '>=', v: 50000 }, tickets: { op: '<=', v: 5 }, nps: { op: '>=', v: 40 } };\nconst now = Date.now();\nconst rows = [];\nfor (const [metric, readings] of Object.entries(s.kpis)) {\n  const wk = readings.filter(r => now - new Date(r.ts).getTime() <= 7 * 86400000);\n  const pw = readings.filter(r => { const d = now - new Date(r.ts).getTime(); return d > 7 * 86400000 && d <= 14 * 86400000; });\n  if (!wk.length) continue;\n  const cur = wk.reduce((a, r) => a + r.value, 0) / wk.length;\n  const prev = pw.length ? pw.reduce((a, r) => a + r.value, 0) / pw.length : null;\n  const delta = prev !== null && prev !== 0 ? ((cur - prev) / Math.abs(prev)) * 100 : null;\n  const tgt = TARGETS[metric];\n  const onTarget = tgt ? (tgt.op === '>=' ? cur >= tgt.v : cur <= tgt.v) : null;\n  rows.push({ metric, cur, prev, delta, onTarget, target: tgt ? (tgt.op + tgt.v) : null, n: wk.length });\n}\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nif (!rows.length) return [{ json: { send: true,\n  subject: 'Monday KPI review: no readings yet',\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:600px;\"><h2>Weekly KPI review</h2><p>POST /kpi {metric, value} through the week; every Monday 9 AM IST you get week-over-week deltas and target status.</p></div>' } }];\nreturn [{ json: { send: true,\n  subject: 'Monday KPI review: ' + rows.length + ' metric' + (rows.length > 1 ? 's' : ''),\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Weekly KPI review</h2>' +\n   '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Metric</th><th align=\"right\">This wk avg</th><th align=\"right\">Last wk</th><th align=\"right\">Delta</th><th align=\"left\">Target</th></tr>' +\n   rows.map(r => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(r.metric) + '</td><td align=\"right\">' + (Math.round(r.cur * 100) / 100).toLocaleString('en-IN') +\n   '</td><td align=\"right\">' + (r.prev !== null ? (Math.round(r.prev * 100) / 100).toLocaleString('en-IN') : '-') + '</td>' +\n   '<td align=\"right\" style=\"color:' + (r.delta === null ? '#5f6368' : r.delta >= 0 ? '#188038' : '#c5221f') + ';\">' + (r.delta === null ? 'new' : (r.delta >= 0 ? '+' : '') + r.delta.toFixed(1) + '%') + '</td>' +\n   '<td>' + (r.target ? esc(r.target) + (r.onTarget === null ? '' : r.onTarget ? ' (on target)' : ' (MISSING)') : '-') + '</td></tr>').join('') + '</table>' +\n   '<p style=\"color:#5f6368;font-size:12px;\">Averages over readings logged in each 7-day window. Targets editable in the review node.</p></div>' } }];"
+      },
+      "id": "e68ed78b-c1b9-4a0d-836d-82474e4f4dda",
+      "name": "Build Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "fb2cd67b-fe2b-4a36-a301-e0386acf5c77",
+      "name": "Send KPI Review",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /kpi": {
+      "main": [
+        [
+          {
+            "node": "Validate + Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Store": {
+      "main": [
+        [
+          {
+            "node": "Respond Kpi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 9:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Build Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Review": {
+      "main": [
+        [
+          {
+            "node": "Send KPI Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

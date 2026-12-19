@@ -1,0 +1,269 @@
+{
+  "name": "Ankur Original: Meeting Action Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "minutes",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2f25dcd2-00fe-4738-a335-9d5658d5aace",
+      "name": "POST /minutes",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Post meeting minutes; actions are lines containing \"action:\" or \"@owner\". POST /minutes {meeting, lines[]}\nconst b = $input.first().json.body || $input.first().json || {};\nconst meeting = String(b.meeting || '').trim().slice(0, 100);\nconst lines = Array.isArray(b.lines) ? b.lines.map(String) : [];\nif (!meeting || !lines.length) return [{ json: { ok: false, error: 'send {\"meeting\": \"...\", \"lines\": [\"...\", \"...\"]}' } }];\nconst WD = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, today: -1, tomorrow: -2 };\nconst today = new Date(Date.now() + 19800000);\nconst s = $getWorkflowStaticData('global');\ns.actions = s.actions || [];\nlet added = 0;\nfor (const line of lines) {\n  const isAction = /(^|\\s)(action|ai)[-:]/i.test(line) || /@[\\w.]+/.test(line);\n  if (!isAction) continue;\n  const owner = (line.match(/@([\\w.]+)/) || [])[1] || 'me';\n  let due = null;\n  const dm = line.match(/by (\\d{4}-\\d{2}-\\d{2})/);\n  const wm = line.toLowerCase().match(/by (sunday|monday|tuesday|wednesday|thursday|friday|saturday|today|tomorrow)/);\n  if (dm) { due = dm[1]; }\n  else if (wm) {\n    const w = WD[wm[1]];\n    const d = new Date(today);\n    if (w === -1) {} // today\n    else if (w === -2) { d.setDate(d.getDate() + 1); }\n    else { let diff = (w - d.getUTCDay() + 7) % 7; if (diff === 0) diff = 7; d.setDate(d.getDate() + diff); }\n    due = d.toISOString().slice(0, 10);\n  }\n  s.actions.push({ meeting, owner, task: line.slice(0, 200), due: due || new Date(today.getTime() + 7 * 86400000).toISOString().slice(0, 10),\n    status: 'open', added: today.toISOString().slice(0, 10) });\n  added++;\n}\nif (s.actions.length > 800) s.actions = s.actions.slice(-600);\nreturn [{ json: { ok: true, meeting, actionsAdded: added, totalOpen: s.actions.filter(a => a.status === 'open').length } }];"
+      },
+      "id": "d6d256d3-cf35-4db2-a2b1-23468a4adfda",
+      "name": "Extract Actions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "2a3732e5-2b2f-4902-8a9c-f383ceaff3e1",
+      "name": "Respond Minutes",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "6d9a3bc6-2038-4701-9daa-364f5b137dd0",
+      "name": "Daily 9:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9 AM IST: actions due today or overdue, grouped by owner; Monday adds completion rate.\nconst s = $getWorkflowStaticData('global');\ns.actions = s.actions || [];\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst istNow = new Date(Date.now() + 19800000);\nconst isMonday = istNow.getUTCDay() === 1;\nconst dueNow = s.actions.filter(a => a.status === 'open' && a.due <= today);\nif (!dueNow.length && !isMonday) return [{ json: { send: false } }];\nconst byOwner = {};\nfor (const a of dueNow) (byOwner[a.owner] = byOwner[a.owner] || []).push(a);\nlet completion = '';\nif (isMonday) {\n  const closed = s.actions.filter(a => a.status === 'closed').length;\n  const total = s.actions.length;\n  const rate = total ? Math.round((closed / total) * 100) : 0;\n  completion = '<p style=\"color:#188038;\">Completion rate to date: <b>' + rate + '%</b> (' + closed + '/' + total + ' actions closed)</p>';\n}\nif (!dueNow.length) return [{ json: { send: true, subject: 'Action tracker Monday: ' + completion.replace(/<[^>]+>/g, '').trim(), html: '<div style=\"font-family:Arial,sans-serif;\">' + completion + '</div>' } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true,\n  subject: dueNow.length + ' action' + (dueNow.length > 1 ? 's' : '') + ' due today or overdue',\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Actions for ' + today + '</h2>' +\n   Object.entries(byOwner).map(([owner, list]) => '<h3 style=\"color:#202124;\">@' + esc(owner) + '</h3><ul>' +\n   list.map(a => '<li>' + esc(a.task.replace(/^[\\s]*(action|ai)[-:]\\s*/i, '')) + ' <span style=\"color:' + (a.due < today ? '#c5221f' : '#5f6368') + ';\">(due ' + a.due + (a.due < today ? ', overdue' : '') + ', from ' + esc(a.meeting) + ')</span></li>').join('') + '</ul>').join('') +\n   completion + '<p style=\"color:#5f6368;font-size:12px;\">Close with POST /action-close {index of the action in the daily list, starting 0} or edit status in state.</p></div>' } }];"
+      },
+      "id": "c88c231a-d17c-4637-9ff1-f6014683b4f8",
+      "name": "Due-Actions Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "72248ab8-30c5-4ff8-b0ba-6346c50e7780",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cca988b6-1779-458c-bbcc-4b4a03c14e33",
+      "name": "Anything Due?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "abc33e84-898d-4c1c-864b-635750cf6829",
+      "name": "Send Action Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "action-close",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7eaa99e0-26f1-4694-843b-424d1ac48409",
+      "name": "POST /action-close",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Close an action: POST /action-close {index} closes the Nth currently-open action (oldest first).\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.actions = s.actions || [];\nconst open = s.actions.filter(a => a.status === 'open');\nconst idx = Number(b.index);\nif (!(idx >= 0 && idx < open.length)) return [{ json: { ok: false, error: 'index out of range; ' + open.length + ' open actions' } }];\nopen[idx].status = 'closed'; open[idx].closedAt = new Date().toISOString();\nreturn [{ json: { ok: true, closed: open[idx].task.slice(0, 100), remainingOpen: open.length - 1 } }];"
+      },
+      "id": "a769c6fc-b243-4b1d-86be-a78ea4c3fc07",
+      "name": "Close Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "3cbe57f1-0943-4ea7-b0b1-3667f18d6352",
+      "name": "Respond Closed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        800
+      ]
+    }
+  ],
+  "connections": {
+    "POST /minutes": {
+      "main": [
+        [
+          {
+            "node": "Extract Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Actions": {
+      "main": [
+        [
+          {
+            "node": "Respond Minutes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Due-Actions Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Due-Actions Digest": {
+      "main": [
+        [
+          {
+            "node": "Anything Due?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything Due?": {
+      "main": [
+        [
+          {
+            "node": "Send Action Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /action-close": {
+      "main": [
+        [
+          {
+            "node": "Close Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Action": {
+      "main": [
+        [
+          {
+            "node": "Respond Closed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

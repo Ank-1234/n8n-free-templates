@@ -1,0 +1,233 @@
+{
+  "name": "Ankur Original: NPS + Testimonial Collector",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "client-rate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "eff4db4f-1d9b-4fe7-8fc1-254cabf30d3a",
+      "name": "POST /client-rate",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a client rating: POST /client-rate {client, score (0-10), comment?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst client = String(b.client || '').trim().slice(0, 80);\nconst score = Number(b.score);\nconst errors = [];\nif (!client) errors.push('client is required');\nif (!Number.isInteger(score) || score < 0 || score > 10) errors.push('score must be an integer 0-10');\nif (errors.length) return [{ json: { ok: false, errors } }];\nconst s = $getWorkflowStaticData('global');\ns.nps = s.nps || [];\ns.nps.push({ client, score, comment: String(b.comment || '').slice(0, 300), ts: new Date().toISOString() });\nif (s.nps.length > 1000) s.nps = s.nps.slice(-800);\nconst detractor = score <= 6;\nreturn [{ json: { ok: true, detractor, logged: { client, score } } }];"
+      },
+      "id": "1a70136a-d391-4122-a404-d1d88c19642d",
+      "name": "Validate + Store",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "0152bed0-62e6-4e5f-912c-8e575256f722",
+      "name": "Respond Rating",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d34c0764-3f0b-4558-986d-352350a8bc3f",
+              "leftValue": "={{ $json.detractor }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b25ec42b-9ad2-403f-820d-85b55a9363ec",
+      "name": "Detractor?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ 'DETRACTOR alert: ' + $json.logged.client + ' rated ' + $json.logged.score + '/10' }}",
+        "emailType": "text",
+        "message": "={{ 'A client rated ' + $json.logged.score + '/10.\\nClient: ' + $json.logged.client + '\\nReach out today: an unhappy detractor answered honestly, that is the cheapest feedback you will ever get.' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "2e1d1c82-f195-4248-8000-8e27b9ca5cbb",
+      "name": "Send Detractor Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "7b73e11a-695d-4d16-9be4-d0512f0f6dc9",
+      "name": "Monthly 1st 9:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monthly NPS report on the 1st, 9 AM IST: score, segments, detractor verbatims.\nconst s = $getWorkflowStaticData('global');\ns.nps = s.nps || [];\nconst cutoff = new Date(Date.now() - 90 * 86400000).toISOString();\nconst recent = s.nps.filter(r => r.ts >= cutoff);\nif (!recent.length) return [{ json: { send: true, nps: null,\n  subject: 'NPS report: no ratings in the last 90 days',\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:600px;\"><h2>NPS report</h2><p>No ratings logged yet. POST /client-rate {client, score, comment} after each delivery.</p></div>' } }];\nconst promoters = recent.filter(r => r.score >= 9), passives = recent.filter(r => r.score >= 7 && r.score <= 8), detractors = recent.filter(r => r.score <= 6);\nconst nps = Math.round(((promoters.length - detractors.length) / recent.length) * 100);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true, nps,\n  subject: 'NPS ' + (nps >= 0 ? '+' : '') + nps + ' from ' + recent.length + ' rating' + (recent.length > 1 ? 's' : ''),\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Client NPS (last 90 days)</h2>' +\n   '<p style=\"font-size:22px;\"><b>NPS ' + (nps >= 0 ? '+' : '') + nps + '</b></p>' +\n   '<p>Promoters ' + promoters.length + ' &middot; passives ' + passives.length + ' &middot; detractors ' + detractors.length + ' (of ' + recent.length + ')</p>' +\n   (detractors.length ? '<h3 style=\"color:#c5221f;\">Detractor voices</h3><ul>' + detractors.map(d => '<li>' + esc(d.client) + ' (' + d.score + '/10): ' + esc(d.comment || '(no comment)') + '</li>').join('') + '</ul>' : '') +\n   (promoters.length ? '<h3 style=\"color:#188038;\">Promoter voices</h3><ul>' + promoters.slice(-3).map(d => '<li>' + esc(d.client) + ' (' + d.score + '/10): ' + esc(d.comment || '(no comment)') + '</li>').join('') + '</ul>' : '') +\n   '<p style=\"color:#5f6368;font-size:12px;\">NPS = %promoters minus %detractors. Detractor ratings also trigger an instant alert the moment they arrive.</p></div>' } }];"
+      },
+      "id": "e9fbe88f-615c-4743-a3de-cde7fd64f994",
+      "name": "NPS Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5dc9ecf2-c6f1-47ae-a3ae-66c6851ac5e5",
+      "name": "Send NPS Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /client-rate": {
+      "main": [
+        [
+          {
+            "node": "Validate + Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Store": {
+      "main": [
+        [
+          {
+            "node": "Respond Rating",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Detractor?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detractor?": {
+      "main": [
+        [
+          {
+            "node": "Send Detractor Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly 1st 9:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "NPS Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NPS Report": {
+      "main": [
+        [
+          {
+            "node": "Send NPS Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

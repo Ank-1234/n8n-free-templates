@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Invoice Generator + Receivables Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e7210e22-136b-4d47-8209-fb8807ae7455",
+      "name": "POST /invoice",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build an invoice: POST /invoice {client, items:[{desc, qty, rate}], interState?, notes?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst client = String(b.client || '').trim().slice(0, 100);\nconst items = Array.isArray(b.items) ? b.items : [];\nconst errors = [];\nif (!client) errors.push('client is required');\nif (!items.length) errors.push('items must be a non-empty array');\nitems.forEach((it, i) => {\n  if (!String(it.desc || '').trim()) errors.push('item ' + i + ': desc required');\n  if (!(Number(it.qty) > 0)) errors.push('item ' + i + ': qty must be > 0');\n  if (!(Number(it.rate) >= 0)) errors.push('item ' + i + ': rate must be >= 0');\n});\nif (errors.length) return [{ json: { ok: false, errors } }];\nconst s = $getWorkflowStaticData('global');\ns.invSeq = (s.invSeq || 0) + 1;\nconst now = new Date(Date.now() + 19800000);\nconst number = 'INV-' + now.getUTCFullYear() + '-' + String(s.invSeq).padStart(4, '0');\nconst lines = items.map(it => ({ desc: String(it.desc).slice(0, 120), qty: Number(it.qty), rate: Number(it.rate),\n  amount: Math.round(Number(it.qty) * Number(it.rate) * 100) / 100 }));\nconst subtotal = Math.round(lines.reduce((a, l) => a + l.amount, 0) * 100) / 100;\nconst tax = Math.round(subtotal * 0.18 * 100) / 100;\nconst interState = !!b.interState;\nconst taxSplit = interState ? { igst: tax } : { cgst: Math.round(tax / 2 * 100) / 100, sgst: Math.round(tax / 2 * 100) / 100 };\nconst total = Math.round((subtotal + tax) * 100) / 100;\nconst due = new Date(now.getTime() + 15 * 86400000).toISOString().slice(0, 10);\ns.invoices = s.invoices || {};\ns.invoices[number] = { number, client, clientGst: String(b.clientGst || '').slice(0, 20), lines, subtotal, tax, taxSplit,\n  total, interState, issued: now.toISOString().slice(0, 10), due, status: 'open', paidAt: null, reminders: {},\n  notes: String(b.notes || '').slice(0, 200) };\nif (Object.keys(s.invoices).length > 500) { for (const k of Object.keys(s.invoices).slice(0, 100)) delete s.invoices[k]; }\nreturn [{ json: { ok: true, invoice: s.invoices[number] } }];"
+      },
+      "id": "7f31f17e-29ab-4198-9aa0-c8d9dbcb2ab2",
+      "name": "Build Invoice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "49e0d5af-6190-48b8-afa7-cad2403ee9c0",
+      "name": "Respond Invoice",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-paid",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "081dc2e4-90b4-4565-9b36-26e78f9d6606",
+      "name": "POST /invoice-paid",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark an invoice paid: POST /invoice-paid {number, method?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.invoices = s.invoices || {};\nconst number = String(b.number || '').trim();\nif (!s.invoices[number]) return [{ json: { ok: false, error: 'unknown invoice ' + number } }];\nif (s.invoices[number].status === 'paid') return [{ json: { ok: false, error: number + ' is already paid' } }];\ns.invoices[number].status = 'paid';\ns.invoices[number].paidAt = new Date().toISOString();\ns.invoices[number].method = String(b.method || 'bank transfer').slice(0, 40);\nreturn [{ json: { ok: true, invoice: s.invoices[number] } }];"
+      },
+      "id": "e99a544d-b5b5-4ca0-9a84-d287828fa18b",
+      "name": "Mark Paid",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "7df2ad72-cebd-4485-8f53-6232051db0f7",
+      "name": "Respond Paid",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "db17a836-4ee0-4aae-8712-43ed15973f90",
+      "name": "Daily 8:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily receivables sweep: overdue tiers, reminder-once logic, AR aging.\nconst s = $getWorkflowStaticData('global');\ns.invoices = s.invoices || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst open = [], reminders = [];\nfor (const inv of Object.values(s.invoices)) {\n  if (inv.status !== 'open') continue;\n  const daysOver = Math.floor((new Date(today) - new Date(inv.due)) / 86400000);\n  open.push({ ...inv, daysOver });\n  if (daysOver >= 1) {\n    const tier = daysOver <= 7 ? 'gentle' : daysOver <= 15 ? 'firm' : 'final';\n    if (!inv.reminders[tier]) {\n      inv.reminders[tier] = today;\n      reminders.push({ inv, tier, daysOver });\n    }\n  }\n}\nopen.sort((a, b) => a.due.localeCompare(b.due));\nconst outstanding = open.reduce((a, i) => a + i.total, 0);\nconst aging = { '0-30d': 0, '31-60d': 0, '60d+': 0 };\nfor (const i of open) {\n  const age = Math.max(0, i.daysOver);\n  if (age <= 30) aging['0-30d'] += i.total; else if (age <= 60) aging['31-60d'] += i.total; else aging['60d+'] += i.total;\n}\nif (!reminders.length) return [{ json: { send: false, openCount: open.length, outstanding, aging } }];\nconst TONE = { gentle: 'friendly nudge', firm: 'firm follow-up', final: 'final notice' };\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true, outstanding, aging,\n  subject: 'Receivables: ' + reminders.length + ' reminder' + (reminders.length > 1 ? 's' : '') + ' due, Rs ' + outstanding.toLocaleString('en-IN') + ' outstanding',\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Receivables follow-ups</h2>' +\n   '<ul>' + reminders.map(r => '<li><b>' + esc(r.inv.number) + '</b> ' + esc(r.inv.client) + ' - Rs ' + r.inv.total.toLocaleString('en-IN') +\n   ' - ' + r.daysOver + 'd overdue - ' + TONE[r.tier] + ' (first reminder of this tier; draft the mail and send from your account)</li>').join('') + '</ul>' +\n   '<p>Total outstanding: <b>Rs ' + outstanding.toLocaleString('en-IN') + '</b> across ' + open.length + ' open invoice' + (open.length === 1 ? '' : 's') + '.</p>' +\n   '<p style=\"color:#5f6368;font-size:12px;\">Aging: ' + Object.entries(aging).map(([k, v]) => k + ' Rs ' + v.toLocaleString('en-IN')).join(' &middot; ') +\n   '. Each tier reminds once; mark paid with POST /invoice-paid {number}.</p></div>' } }];"
+      },
+      "id": "5f64310e-411f-496d-baf0-ad002873b6a6",
+      "name": "Receivables Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d0e00a05-8442-4144-9e8f-0ae17d16b495",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "99c2b675-9d70-4d2a-a63a-7e4db087762b",
+      "name": "Reminders Due?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "eec7bb34-1d8e-429e-94a1-17eba0495405",
+      "name": "Send Reminder Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 4 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "f1468fab-25b6-4e4c-b5e7-a64d33d1b2d6",
+      "name": "Monday 9:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday AR aging report (always sends, even when fully paid).\nconst s = $getWorkflowStaticData('global');\ns.invoices = s.invoices || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst open = Object.values(s.invoices).filter(i => i.status === 'open');\nconst outstanding = open.reduce((a, i) => a + i.total, 0);\nconst buckets = { current: 0, '1-30d': 0, '31-60d': 0, '60d+': 0 };\nfor (const i of open) {\n  const over = Math.max(0, Math.floor((new Date(today) - new Date(i.due)) / 86400000));\n  if (over === 0) buckets.current += i.total;\n  else if (over <= 30) buckets['1-30d'] += i.total;\n  else if (over <= 60) buckets['31-60d'] += i.total;\n  else buckets['60d+'] += i.total;\n}\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true,\n  subject: 'AR aging Monday: Rs ' + outstanding.toLocaleString('en-IN') + ' across ' + open.length + ' invoice' + (open.length === 1 ? '' : 's'),\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Accounts receivable, aging view</h2>' +\n   '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Bucket</th><th align=\"right\">Amount</th></tr>' +\n   Object.entries(buckets).map(([k, v]) => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + k + '</td><td align=\"right\">Rs ' + v.toLocaleString('en-IN') + '</td></tr>').join('') +\n   '<tr><td><b>TOTAL</b></td><td align=\"right\"><b>Rs ' + outstanding.toLocaleString('en-IN') + '</b></td></tr></table>' +\n   (open.length ? '<ul>' + open.sort((a, b) => a.due.localeCompare(b.due)).map(i => '<li>' + esc(i.number) + ' ' + esc(i.client) + ' - due ' + i.due + ' - Rs ' + i.total.toLocaleString('en-IN') + '</li>').join('') + '</ul>'\n    : '<p style=\"color:#188038;\">Everything paid. Clean book.</p>') +\n   '<p style=\"color:#5f6368;font-size:12px;\">Issued invoices live in workflow state; GST 18% is split CGST/SGST by default, IGST when interState=true.</p></div>' } }];"
+      },
+      "id": "a13a7112-9f35-4830-a7fb-c16bc0512444",
+      "name": "AR Aging Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "242da463-a29e-4cf6-aeb2-d51998926ead",
+      "name": "Send Aging Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /invoice": {
+      "main": [
+        [
+          {
+            "node": "Build Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Invoice": {
+      "main": [
+        [
+          {
+            "node": "Respond Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /invoice-paid": {
+      "main": [
+        [
+          {
+            "node": "Mark Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Paid": {
+      "main": [
+        [
+          {
+            "node": "Respond Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Receivables Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receivables Sweep": {
+      "main": [
+        [
+          {
+            "node": "Reminders Due?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reminders Due?": {
+      "main": [
+        [
+          {
+            "node": "Send Reminder Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 9:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "AR Aging Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AR Aging Report": {
+      "main": [
+        [
+          {
+            "node": "Send Aging Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,194 @@
+{
+  "name": "Ankur Original: Competitor Price Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "fa208f39-2baf-4ff3-ae0c-d4faca99f935",
+      "name": "Daily 10:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// EDIT ME: competitor pages + a regex that captures the price on each page + your own price.\nconst ITEMS = [\n  { name: 'Competitor A course', url: 'https://example-competitor.com/course', regex: '(?:Rs\\\\.?|INR)\\\\s?([0-9][0-9,]*(?:\\\\.[0-9]{1,2})?)', mine: 4999 },\n  { name: 'Competitor B tool', url: 'https://example-competitor.com/pricing', regex: '\"price\"\\\\s*:\\\\s*\"?([0-9][0-9,]*(?:\\\\.[0-9]{1,2})?)', mine: 999 }\n];\nconst s = $getWorkflowStaticData('global');\ns.items = ITEMS;\nreturn ITEMS.map(i => ({ json: { url: i.url } }));"
+      },
+      "id": "d8901725-2184-4438-bce1-6cdf8f07d5d4",
+      "name": "Price Watch Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "7116d63b-b41e-4d7d-a8a4-fcfd1e7eb36a",
+      "name": "Fetch Competitor Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Match fetched pages (in order) to config, pull prices, track history, flag moves.\nconst s = $getWorkflowStaticData('global');\ns.items = s.items || []; s.priceHistory = s.priceHistory || {};\nconst istNow = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst moves = [];\nconst rows = [];\n$input.all().forEach((it, i) => {\n  const cfg = s.items[i] || {};\n  const body = String(it.json.data || '');\n  let price = null;\n  const m = body.match(new RegExp(cfg.regex || '(?:Rs\\\\.?|INR)\\\\s?([0-9][0-9,]*(?:\\\\.[0-9]{1,2})?)'));\n  if (m) price = Number(m[1].replace(/,/g, ''));\n  const hist = s.priceHistory[cfg.name] = s.priceHistory[cfg.name] || [];\n  const prev = hist.length ? hist[hist.length - 1].price : null;\n  if (price != null) { hist.push({ price, t: istNow }); if (hist.length > 120) s.priceHistory[cfg.name] = hist.slice(-90); }\n  if (price != null && cfg.mine != null) {\n    if (price < cfg.mine * 0.97) moves.push(cfg.name + ' UNDERCUT you: Rs ' + price + ' vs your Rs ' + cfg.mine + ' (' + (((cfg.mine - price) / cfg.mine) * 100).toFixed(1) + '% below)');\n    else if (prev != null && price > prev * 1.05) moves.push(cfg.name + ' RAISED price: Rs ' + prev + ' to Rs ' + price + ' (pricing room opening)');\n  }\n  rows.push({ name: cfg.name, price, mine: cfg.mine, prev });\n});\nif (!moves.length) return [{ json: { send: false, rows } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true, moves, rows,\n  subject: 'Price radar: ' + moves.length + ' competitor move' + (moves.length > 1 ? 's' : ''),\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#b7791f;\">Competitor price moves</h2><ul>' +\n   moves.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +\n   '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Item</th><th align=\"right\">Their price</th><th align=\"right\">Yours</th></tr>' +\n   rows.map(r => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(r.name) + '</td><td align=\"right\">' + (r.price != null ? 'Rs ' + r.price.toLocaleString('en-IN') : 'not found') +\n   '</td><td align=\"right\">Rs ' + (r.mine != null ? r.mine.toLocaleString('en-IN') : '-') + '</td></tr>').join('') + '</table>' +\n   '<p style=\"color:#5f6368;font-size:12px;\">Undercut alert at >3% below your price; raise note at >5% jump over their last seen price.</p></div>' } }];"
+      },
+      "id": "ed2c2d1f-f163-4b87-b2ff-6361aa1d0165",
+      "name": "Extract + Track",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "02aa51ba-0f34-4cd6-87c1-ae037d766f4b",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7373dd7d-425c-442e-82c9-3b096766ddd2",
+      "name": "Price Move?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "afa818dc-41a7-42c7-9648-dfe9d957aa66",
+      "name": "Send Price Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 10:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Price Watch Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Price Watch Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch Competitor Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Competitor Page": {
+      "main": [
+        [
+          {
+            "node": "Extract + Track",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract + Track": {
+      "main": [
+        [
+          {
+            "node": "Price Move?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Price Move?": {
+      "main": [
+        [
+          {
+            "node": "Send Price Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

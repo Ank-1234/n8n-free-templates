@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Lead Pipeline CRM",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "80f58d9e-ca29-4db7-b4e7-7c4d6ee7611c",
+      "name": "POST /lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add + score a lead: POST /lead {name, company, email, source, budget}\nconst b = $input.first().json.body || $input.first().json || {};\nconst name = String(b.name || '').trim().slice(0, 80);\nconst company = String(b.company || '').trim().slice(0, 80);\nconst email = String(b.email || '').trim().toLowerCase();\nconst source = String(b.source || 'inbound').toLowerCase().slice(0, 30);\nconst budget = Number(b.budget) || 0;\nconst errors = [];\nif (!name) errors.push('name is required');\nif (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) errors.push('valid email is required');\nif (errors.length) return [{ json: { ok: false, errors } }];\n// score: budget band + source weight + corporate-domain bonus\nlet score = budget >= 100000 ? 30 : budget >= 25000 ? 20 : budget > 0 ? 10 : 0;\nscore += source === 'referral' ? 25 : source === 'event' ? 15 : source === 'cold' ? 5 : 15;\nconst free = /@(gmail|yahoo|hotmail|outlook|rediffmail|proton)\\./.test(email);\nif (!free) score += 10;\nif (company) score += 5;\nconst s = $getWorkflowStaticData('global');\ns.leads = s.leads || {}; s.leadSeq = (s.leadSeq || 0) + 1;\nconst id = 'L' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-' + String(s.leadSeq).padStart(3, '0');\nconst now = new Date().toISOString();\ns.leads[id] = { id, name, company, email, source, budget, score, stage: 'lead', added: now, lastMoved: now,\n  history: [{ at: now, event: 'added', stage: 'lead' }] };\nif (Object.keys(s.leads).length > 1000) {\n  for (const k of Object.keys(s.leads).slice(0, 200)) delete s.leads[k];\n}\nreturn [{ json: { ok: true, id, score, tier: score >= 55 ? 'HOT' : score >= 35 ? 'WARM' : 'COLD', lead: s.leads[id] } }];"
+      },
+      "id": "db29d454-9945-4b5b-8a11-4ec82aa9f2f1",
+      "name": "Validate + Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "eb69806d-f837-4b4b-92c5-f9ed2d31fc39",
+      "name": "Respond Lead",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-move",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9f56eef0-c771-4446-ad49-5dbaac96ce5e",
+      "name": "POST /lead-move",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move a lead through the pipeline: POST /lead-move {id, to, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.leads = s.leads || {};\nconst STAGES = ['lead', 'qualified', 'proposal', 'won', 'lost'];\nconst id = String(b.id || '').trim();\nconst to = String(b.to || '').toLowerCase().trim();\nif (!s.leads[id]) return [{ json: { ok: false, error: 'unknown lead id ' + id } }];\nif (!STAGES.includes(to)) return [{ json: { ok: false, error: 'to must be one of: ' + STAGES.join(', ') } }];\nconst lead = s.leads[id];\nconst now = new Date().toISOString();\nlead.history.push({ at: now, event: 'moved', from: lead.stage, to: to, note: String(b.note || '').slice(0, 140) });\nlead.stage = to; lead.lastMoved = now;\nreturn [{ json: { ok: true, lead } }];"
+      },
+      "id": "9074aedc-403f-40cf-9545-31ea5c654a88",
+      "name": "Move Stage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "3bfa386a-fec0-477c-ac8c-815ef842c964",
+      "name": "Respond Move",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "2415f3b4-6450-410e-b375-36f49a237cf9",
+      "name": "Daily 8:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily sweep: open leads untouched for 7+ days become nudges.\nconst s = $getWorkflowStaticData('global');\ns.leads = s.leads || {};\nconst now = Date.now();\nconst stale = [];\nfor (const l of Object.values(s.leads)) {\n  if (l.stage === 'won' || l.stage === 'lost') continue;\n  const idleDays = Math.floor((now - new Date(l.lastMoved).getTime()) / 86400000);\n  if (idleDays >= 7) stale.push({ id: l.id, name: l.name, company: l.company || '-', stage: l.stage,\n    idleDays, score: l.score, budget: l.budget });\n}\nif (!stale.length) return [{ json: { send: false } }];\nstale.sort((a, b) => b.score - a.score);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true, count: stale.length,\n  subject: stale.length + ' lead' + (stale.length > 1 ? 's' : '') + ' going cold (7+ days idle)',\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#b7791f;\">Leads going cold</h2>' +\n   '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Lead</th><th align=\"left\">Stage</th><th align=\"right\">Idle</th><th align=\"right\">Score</th></tr>' +\n   stale.map(l => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(l.name) + ' (' + esc(l.company) + ')</td><td>' + l.stage +\n   '</td><td align=\"right\" style=\"color:' + (l.idleDays >= 14 ? '#c5221f' : '#b7791f') + ';\">' + l.idleDays + 'd</td><td align=\"right\">' + l.score + '</td></tr>').join('') +\n   '</table><p style=\"color:#5f6368;font-size:12px;\">Move them with POST /lead-move {id, to}. Stale means no stage movement in 7+ days.</p></div>' } }];"
+      },
+      "id": "86087ded-f05b-4d13-ad78-3cca62fbc3af",
+      "name": "Stale Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a56907f9-1579-417f-985f-630a5a25708e",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "58d4b6b8-ac16-49d4-9e46-3804c6251ea2",
+      "name": "Stale Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e4d09ccd-40af-4702-b5f4-c12c8f5f45e4",
+      "name": "Send Cold-Lead Nudge",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 4 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "00b71827-92b0-4f2d-8708-028a22e3c6a1",
+      "name": "Monday 9:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday funnel report: stage counts, open pipeline value, win rate.\nconst s = $getWorkflowStaticData('global');\ns.leads = s.leads || {};\nconst stages = { lead: [], qualified: [], proposal: [], won: [], lost: [] };\nfor (const l of Object.values(s.leads)) (stages[l.stage] || stages.lead).push(l);\nconst openValue = stages.lead.concat(stages.qualified, stages.proposal).reduce((a, l) => a + l.budget, 0);\nconst wonValue = stages.won.reduce((a, l) => a + l.budget, 0);\nconst closed = stages.won.length + stages.lost.length;\nconst winRate = closed ? Math.round((stages.won.length / closed) * 100) : null;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true,\n  subject: 'Sales funnel Monday: ' + (stages.lead.length + stages.qualified.length + stages.proposal.length) + ' open, Rs ' + openValue.toLocaleString('en-IN'),\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Pipeline review</h2>' +\n   '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\"><tr style=\"background:#f1f3f4;\"><th align=\"left\">Stage</th><th align=\"right\">Leads</th><th align=\"right\">Value</th></tr>' +\n   Object.entries(stages).map(([st, ls]) => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + st + '</td><td align=\"right\">' + ls.length +\n   '</td><td align=\"right\">Rs ' + ls.reduce((a, l) => a + l.budget, 0).toLocaleString('en-IN') + '</td></tr>').join('') + '</table>' +\n   '<p>Open pipeline: <b>Rs ' + openValue.toLocaleString('en-IN') + '</b> &middot; won to date: Rs ' + wonValue.toLocaleString('en-IN') +\n   (winRate != null ? ' &middot; win rate: ' + winRate + '%' : '') + '</p>' +\n   (Object.keys(s.leads).length ? '' : '<p style=\"color:#5f6368;\">No leads yet. POST /lead {name, company, email, source, budget} to add the first one.</p>') +\n   '<p style=\"color:#5f6368;font-size:12px;\">State lives in the workflow; nothing external to maintain.</p></div>' } }];"
+      },
+      "id": "5a8bbef8-8c77-4775-ac3d-7f6ac2d9ee4b",
+      "name": "Funnel Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "7330f439-4fa3-49f0-8ac6-b7e88e428487",
+      "name": "Send Funnel Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /lead": {
+      "main": [
+        [
+          {
+            "node": "Validate + Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Score": {
+      "main": [
+        [
+          {
+            "node": "Respond Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /lead-move": {
+      "main": [
+        [
+          {
+            "node": "Move Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Stage": {
+      "main": [
+        [
+          {
+            "node": "Respond Move",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Stale Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stale Sweep": {
+      "main": [
+        [
+          {
+            "node": "Stale Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stale Found?": {
+      "main": [
+        [
+          {
+            "node": "Send Cold-Lead Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 9:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Funnel Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Funnel Report": {
+      "main": [
+        [
+          {
+            "node": "Send Funnel Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

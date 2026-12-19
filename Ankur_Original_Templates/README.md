@@ -54,3 +54,25 @@ portfolio checks, personal sites, deadline tracking).
   Gmail node v2.1, IF node v2.2, Webhook v2).
 
 Original work by Ankur Ranjan. Use freely, attribution appreciated.
+
+---
+
+# Batch 2: Advanced Business Operations (added 19 Dec 2026)
+
+Nine more original templates, this set aimed at running an actual business end to end:
+sales, invoicing, support, cash, competition, client love, meetings, compliance, KPIs.
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 11 | Lead Pipeline CRM | Add leads via POST /lead; move stages via POST /lead-move | Budget + source + domain scoring into HOT/WARM/COLD tiers, stale-lead sweep (7+ days idle), Monday funnel report with win rate |
+| 12 | Invoice Generator + Receivables | POST /invoice builds a GST invoice; POST /invoice-paid closes it | Sequential INV-YYYY-NNNN numbering, CGST/SGST vs IGST split, due = +15 days, three-tier reminder cadence (gentle/firm/final) firing once per tier, Monday AR aging buckets |
+| 13 | Support Ticket Triage + SLA | POST /ticket auto-classifies and starts the clock | Category SLAs (urgent 4 h / billing 24 h / technical 48 h / general 72 h), 2-hourly breach + pre-breach warning board, Monday backlog with lifetime escalation rate |
+| 14 | Cash Runway Tracker | POST /cash-flow records money in/out | 30-day rolling burn, runway in months, alert under the 6-month safety line, month-by-month P&L table, first-of-month full report |
+| 15 | Competitor Price Monitor | Daily scrape of competitor pages, keyless | Per-URL price regex config, undercut alert at >3% below you, >5% competitor raise flagged as pricing room, price history per item |
+| 16 | NPS + Testimonial Collector | POST /client-rate logs a 0-10 score | Instant detractor alert (score <= 6), monthly NPS computation with promoter/detractor verbatims |
+| 17 | Meeting Action Tracker | POST /minutes turns meeting notes into owned actions | Owner extraction from @mentions, natural due dates ("by friday", ISO), 9 AM due-today digest grouped by owner, completion-rate Monday stat |
+| 18 | GST Compliance Calendar | Daily check of Indian filing due dates | Correct period labeling (GSTR-1/3B/TDS/PF-ESI for the previous month), 7/3/1/today tiered alerts firing once, late-fee projection per rule, Friday full view |
+| 19 | Weekly KPI Business Review | POST /kpi all week; Monday 9 AM review | Week-over-week averaged deltas, target status (on/missing) per metric, new-metric handling |
+
+Same guarantees as batch 1: no API keys beyond your Gmail, no `require('crypto')`,
+workflow-state storage, IST-native schedules, fail-closed webhook validation.
