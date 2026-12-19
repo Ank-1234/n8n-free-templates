@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Vendor Payment Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vendor-pay",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3bf3db78-f7db-404d-8091-9db3e19a8a2b",
+      "name": "POST /vendor-pay",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a vendor bill: POST /vendor-pay {vendor, amount, due, invoice?, category?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst vendor = String(b.vendor || '').trim().slice(0, 80);\nconst amount = Number(b.amount);\nconst due = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.due || '') ? b.due : '';\nconst errors = [];\nif (!vendor) errors.push('vendor is required');\nif (!(amount > 0)) errors.push('amount must be a positive number');\nif (!due) errors.push('due must be YYYY-MM-DD');\nif (errors.length) return [{ json: { ok: false, errors } }];\nconst s = $getWorkflowStaticData('global');\ns.payables = s.payables || {}; s.paySeq = (s.paySeq || 0) + 1;\nconst id = 'V' + String(s.paySeq).padStart(3, '0');\ns.payables[id] = { id, vendor, amount: Math.round(amount * 100) / 100, due,\n  invoice: String(b.invoice || '').slice(0, 40), category: String(b.category || 'general').toLowerCase().slice(0, 30),\n  logged: new Date(Date.now() + 19800000).toISOString().slice(0, 10), paid: false };\nif (Object.keys(s.payables).length > 500) { for (const k of Object.keys(s.payables).slice(0, 100)) delete s.payables[k]; }\nreturn [{ json: { ok: true, id, vendor, amount: s.payables[id].amount, due } }];"
+      },
+      "id": "10c9e160-dc4e-4508-957d-aeb6d4346e70",
+      "name": "Log Bill",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "ec9991b9-72f0-4a26-82e5-ffdd79f405ca",
+      "name": "Respond Bill",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vendor-paid",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ca3ff48a-c1f7-4aac-ad8c-7aff8ad0f113",
+      "name": "POST /vendor-paid",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark a bill paid: POST /vendor-paid {id}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.payables = s.payables || {};\nconst bill = s.payables[String(b.id || '').trim().toUpperCase()];\nif (!bill) return [{ json: { ok: false, error: 'unknown bill id' } }];\nif (bill.paid) return [{ json: { ok: true, id: bill.id, vendor: bill.vendor, already: true } }];\nbill.paid = true; bill.paidOn = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nreturn [{ json: { ok: true, id: bill.id, vendor: bill.vendor, amount: bill.amount, paidOn: bill.paidOn } }];"
+      },
+      "id": "e814f629-318a-4505-9372-55576d6677f6",
+      "name": "Mark Paid",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "2fe5cca5-c7c5-4aef-be0d-7ed764089800",
+      "name": "Respond Paid",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "dd551b7b-6777-425a-8f8c-c3aab044706b",
+      "name": "Daily 8:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 8:30 AM IST: bills due within 5 days or overdue.\nconst s = $getWorkflowStaticData('global');\ns.payables = s.payables || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst dueSoon = [], overdue = [];\nfor (const bill of Object.values(s.payables)) {\n  if (bill.paid) continue;\n  if (bill.due < today) overdue.push(bill);\n  else {\n    const dd = (new Date(bill.due + 'T00:00:00Z') - new Date(today + 'T00:00:00Z')) / 86400000;\n    if (dd <= 5) dueSoon.push({ bill: bill, inDays: dd });\n  }\n}\nif (!overdue.length && !dueSoon.length) return [{ json: { send: false } }];\noverdue.sort((a, b) => a.due.localeCompare(b.due)); dueSoon.sort((a, b) => a.bill.due.localeCompare(b.bill.due));\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#b7791f;\">Vendor payments, ' + today + '</h2>';\nlet total = overdue.reduce((t, x) => t + x.amount, 0);\nif (overdue.length) {\n  html += '<h3 style=\"color:#c5221f;\">OVERDUE: ' + overdue.length + ' bill' + (overdue.length > 1 ? 's' : '') + ', ' + money(total) + '</h3>' +\n    overdue.map(b => '<p style=\"margin:6px 0;\">' + esc(b.vendor) + ' &ndash; ' + money(b.amount) +\n      ' <b style=\"color:#c5221f;\">due ' + b.due + '</b>' + (b.invoice ? ' (' + esc(b.invoice) + ')' : '') + ', ref ' + b.id + '</p>').join('');\n}\nconst soon = dueSoon.reduce((t, x) => t + x.bill.amount, 0); total += soon;\nif (dueSoon.length) {\n  html += '<h3 style=\"color:#1a73e8;\">Due in the next 5 days: ' + dueSoon.length + ' bill' + (dueSoon.length > 1 ? 's' : '') + ', ' + money(soon) + '</h3>' +\n    dueSoon.map(x => '<p style=\"margin:6px 0;\">' + esc(x.bill.vendor) + ' &ndash; ' + money(x.bill.amount) +\n      ', due ' + x.bill.due + ' (in ' + x.inDays + ' day' + (x.inDays === 1 ? '' : 's') + '), ref ' + x.bill.id + '</p>').join('');\n}\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Total in this window: ' + money(total) + '. Log: POST /vendor-pay {vendor, amount, due}. Paid: POST /vendor-paid {id}.</p></div>';\nreturn [{ json: { send: true, overdue: overdue.length, dueSoon: dueSoon.length, total,\n  subject: 'Vendor payments: ' + overdue.length + ' overdue, ' + dueSoon.length + ' due this week (' + money(total) + ')', html } }];"
+      },
+      "id": "4b0799be-0f46-4d25-ad34-a83019373641",
+      "name": "Payables Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "12ed48b4-4f93-45f8-88e0-985b8cd46bf8",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "86582044-3306-4e22-9325-9c47e7cf65dd",
+      "name": "Anything Due?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "cec73dde-1bc5-4ceb-8f9a-97f0bb27ac43",
+      "name": "Send Due Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 11 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "baf096e2-17f3-4258-af90-fc032dbb7ab6",
+      "name": "Friday 5 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 5 PM IST: weekly payables review, aging buckets and top vendor exposure.\nconst s = $getWorkflowStaticData('global');\ns.payables = s.payables || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst cutoff = new Date(Date.now() + 19800000 - 7 * 86400000).toISOString().slice(0, 10);\nconst open = Object.values(s.payables).filter(b => !b.paid);\nconst paidWeek = Object.values(s.payables).filter(b => b.paid && b.paidOn >= cutoff);\nconst buckets = { '0-7 days out': [], '8-15 days out': [], '16-30 days out': [], '30+ days out': [], 'already overdue': [] };\nfor (const b of open) {\n  const dd = (new Date(b.due + 'T00:00:00Z') - new Date(today + 'T00:00:00Z')) / 86400000;\n  if (dd < 0) buckets['already overdue'].push(b);\n  else if (dd <= 7) buckets['0-7 days out'].push(b);\n  else if (dd <= 15) buckets['8-15 days out'].push(b);\n  else if (dd <= 30) buckets['16-30 days out'].push(b);\n  else buckets['30+ days out'].push(b);\n}\nconst total = open.reduce((t, x) => t + x.amount, 0);\nconst byVendor = {};\nfor (const b of open) byVendor[b.vendor] = (byVendor[b.vendor] || 0) + b.amount;\nconst top = Object.entries(byVendor).sort((a, b) => b[1] - a[1]).slice(0, 5);\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly payables review, ' + today + '</h2>' +\n  '<p style=\"font-size:15px;\">Open payable: <b>' + money(total) + '</b> across ' + open.length + ' bill' + (open.length === 1 ? '' : 's') +\n  '. Paid in the last 7 days: <b>' + money(paidWeek.reduce((t, x) => t + x.amount, 0)) + '</b> across ' + paidWeek.length + ' bill' + (paidWeek.length === 1 ? '' : 's') + '.</p>';\nhtml += '<h3 style=\"color:#1a73e8;\">Aging buckets</h3><table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">' +\n  '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Bucket</th><th align=\"right\">Bills</th><th align=\"right\">Amount</th></tr>' +\n  Object.entries(buckets).map(([k, arr]) => arr.length ? '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + k +\n    (k === 'already overdue' ? ' <b style=\"color:#c5221f;\">&#9888;</b>' : '') + '</td><td align=\"right\">' + arr.length +\n    '</td><td align=\"right\">' + money(arr.reduce((t, x) => t + x.amount, 0)) + '</td></tr>' : '').join('') + '</table>';\nif (top.length) {\n  html += '<h3 style=\"color:#b7791f;\">Top vendor exposure</h3><ul>' +\n    top.map(([v, amt]) => '<li>' + esc(v) + ' &ndash; ' + money(amt) + '</li>').join('') + '</ul>';\n}\nif (!open.length) html += '<p style=\"color:#188038;\">Nothing open right now: every logged bill is paid. Calm week.</p>';\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Auto-generated Friday review. Log bills with POST /vendor-pay.</p></div>';\nreturn [{ json: { send: true, openBills: open.length, total,\n  subject: 'Weekly payables review: ' + money(total) + ' open across ' + open.length + ' bills', html } }];"
+      },
+      "id": "72a946a3-a33a-48cf-9a43-4dad47a52b55",
+      "name": "Aging Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "79a71fe9-4563-4255-8e77-35ddb5cc6c6b",
+      "name": "Send Weekly Review",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /vendor-pay": {
+      "main": [
+        [
+          {
+            "node": "Log Bill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Bill": {
+      "main": [
+        [
+          {
+            "node": "Respond Bill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /vendor-paid": {
+      "main": [
+        [
+          {
+            "node": "Mark Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Paid": {
+      "main": [
+        [
+          {
+            "node": "Respond Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Payables Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payables Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything Due?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything Due?": {
+      "main": [
+        [
+          {
+            "node": "Send Due Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 5 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Aging Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aging Report": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

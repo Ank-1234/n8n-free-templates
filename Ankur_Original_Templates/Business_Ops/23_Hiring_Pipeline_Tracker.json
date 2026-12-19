@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Hiring Pipeline Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "candidate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "eafb603d-8ce0-427f-aa3b-185c6bbd03a4",
+      "name": "POST /candidate",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add a candidate: POST /candidate {name, role, source?, note?, next?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst name = String(b.name || '').trim().slice(0, 80);\nconst role = String(b.role || '').trim().slice(0, 60);\nif (!name || !role) return [{ json: { ok: false, error: 'send {\"name\": \"Priya\", \"role\": \"Backend Intern\", \"source\": \"optional\", \"next\": \"YYYY-MM-DD optional\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.candidates = s.candidates || {}; s.candSeq = (s.candSeq || 0) + 1;\nconst id = 'H' + String(s.candSeq).padStart(3, '0');\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\ns.candidates[id] = { id, name, role, source: String(b.source || '').slice(0, 40), note: String(b.note || '').slice(0, 160),\n  stage: 'applied', stageSince: today, history: [{ stage: 'applied', at: today, note: 'added' }],\n  next: /^\\d{4}-\\d{2}-\\d{2}$/.test(b.next || '') ? b.next : '' };\nif (Object.keys(s.candidates).length > 400) { for (const k of Object.keys(s.candidates).slice(0, 80)) delete s.candidates[k]; }\nreturn [{ json: { ok: true, id, name, role, stage: 'applied' } }];"
+      },
+      "id": "9fd51674-5bca-4ed7-9bc3-a3cc112e7310",
+      "name": "Add Candidate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "6b8a7cbb-03af-413b-8260-56e969627c4a",
+      "name": "Respond Added",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "candidate-stage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a120b76d-d683-4daa-ac81-8e660ccef207",
+      "name": "POST /candidate-stage",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move a candidate: POST /candidate-stage {id, stage, next?, note?}\nconst STAGES = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst stage = String(b.stage || '').toLowerCase().trim();\nconst s = $getWorkflowStaticData('global');\ns.candidates = s.candidates || {};\nconst c = s.candidates[String(b.id || '').trim().toUpperCase()];\nif (!c) return [{ json: { ok: false, error: 'unknown candidate id' } }];\nif (!STAGES.includes(stage)) return [{ json: { ok: false, error: 'stage must be one of: ' + STAGES.join(', ') } }];\nif (c.stage === 'hired' || c.stage === 'rejected') return [{ json: { ok: false, error: 'candidate already closed as ' + c.stage } }];\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nc.history.push({ stage: stage, at: today, note: String(b.note || '').slice(0, 120) });\nc.stage = stage; c.stageSince = today;\nif (stage === 'hired' || stage === 'rejected') c.next = '';\nelse if (/^\\d{4}-\\d{2}-\\d{2}$/.test(b.next || '')) c.next = b.next;\nreturn [{ json: { ok: true, id: c.id, name: c.name, stage: c.stage, next: c.next, moves: c.history.length } }];"
+      },
+      "id": "3d73ecf8-b43c-46a1-923d-65d74b0812ea",
+      "name": "Move Stage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "bcdd4f1d-cb3b-447f-9e92-a9517c58bf50",
+      "name": "Respond Moved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "e14c4a40-dfaf-4dbb-a4ae-83d153dc9346",
+      "name": "Daily 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9:00 AM IST: follow-ups due today and candidates stuck 7+ days in a stage.\nconst s = $getWorkflowStaticData('global');\ns.candidates = s.candidates || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst due = [], stuck = [];\nfor (const c of Object.values(s.candidates)) {\n  if (c.stage === 'hired' || c.stage === 'rejected') continue;\n  if (c.next && c.next <= today) due.push(c);\n  const days = (new Date(today + 'T00:00:00Z') - new Date(c.stageSince + 'T00:00:00Z')) / 86400000;\n  if (days >= 7) stuck.push({ c: c, days: Math.floor(days) });\n}\nif (!due.length && !stuck.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Hiring pipeline, ' + today + '</h2>';\nif (due.length) {\n  html += '<h3 style=\"color:#1a73e8;\">Follow-ups scheduled for today or earlier (' + due.length + ')</h3>' +\n    due.sort((a, b) => (a.next || '').localeCompare(b.next || '')).map(c => '<p style=\"margin:6px 0;\"><b>' + esc(c.name) + '</b> (' + esc(c.role) + ', ' +\n      c.stage + ')' + (c.note ? ' &ndash; ' + esc(c.note) : '') + ' <span style=\"color:' + (c.next < today ? '#c5221f' : '#5f6368') + ';\">(' + c.next +\n      (c.next < today ? ', slipping' : '') + ', ref ' + c.id + ')</span></p>').join('');\n}\nif (stuck.length) {\n  html += '<h3 style=\"color:#b7791f;\">Sitting 7+ days in one stage (' + stuck.length + ')</h3>' +\n    stuck.sort((a, b) => b.days - a.days).map(x => '<p style=\"margin:6px 0;\">' + esc(x.c.name) + ' (' + esc(x.c.role) + ') &ndash; <b style=\"color:#b7791f;\">' +\n      x.days + ' days in ' + x.c.stage + '</b>, ref ' + x.c.id + '</p>').join('');\n}\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Move with POST /candidate-stage {id, stage, next}. Stages: applied, screening, interview, offer, hired, rejected.</p></div>';\nreturn [{ json: { send: true, due: due.length, stuck: stuck.length,\n  subject: 'Hiring: ' + due.length + ' follow-up' + (due.length === 1 ? '' : 's') + ' due, ' + stuck.length + ' stale', html } }];"
+      },
+      "id": "a403535f-9da1-4245-9003-424cb4e5a7a4",
+      "name": "Candidate Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2108dee6-0769-4ac6-91ff-4e944cb79dd1",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11ccfa6b-6679-461b-95dd-2b583a87af43",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ddc236c2-a9d3-4310-8d27-864cd0c74ea7",
+      "name": "Send Hiring Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "77f52b07-9d0a-4513-b281-7f566681b374",
+      "name": "Monday 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 10 AM IST: weekly hiring funnel report.\nconst STAGES = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected'];\nconst s = $getWorkflowStaticData('global');\ns.candidates = s.candidates || {};\nconst today = new Date(Date.now() + 19800000);\nconst weekAgo = new Date(today.getTime() - 7 * 86400000).toISOString().slice(0, 10);\nconst counts = {}, open = [];\nlet moved = 0, hiredWeek = 0, offersOut = 0;\nfor (const st of STAGES) counts[st] = 0;\nfor (const c of Object.values(s.candidates)) {\n  counts[c.stage] = (counts[c.stage] || 0) + 1;\n  if (c.stage !== 'applied' && c.stageSince >= weekAgo) { moved++; if (c.stage === 'hired') hiredWeek++; }\n  if (c.stage === 'offer') offersOut++;\n  if (c.stage !== 'hired' && c.stage !== 'rejected') open.push(c);\n}\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly hiring funnel, ' + today.toISOString().slice(0, 10) + '</h2>' +\n  '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">' +\n  '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Stage</th><th align=\"right\">Candidates</th></tr>' +\n  STAGES.map(st => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + st + '</td><td align=\"right\">' + counts[st] + '</td></tr>').join('') +\n  '<tr style=\"background:#e8f0fe;\"><td><b>Total tracked</b></td><td align=\"right\"><b>' + Object.values(s.candidates).length + '</b></td></tr></table>' +\n  '<h3 style=\"color:#1a73e8;\">This week</h3><ul>' +\n  '<li>' + moved + ' candidate' + (moved === 1 ? '' : 's') + ' moved past the applied stage</li>' +\n  '<li>' + offersOut + ' offer' + (offersOut === 1 ? '' : 's') + ' currently out</li>' +\n  '<li>' + hiredWeek + ' hire' + (hiredWeek === 1 ? '' : 's') + ' closed this week</li></ul>';\nif (open.length) html += '<h3 style=\"color:#b7791f;\">Still open (' + open.length + ')</h3><p>' +\n  open.sort((a, b) => a.stageSince.localeCompare(b.stageSince)).map(c => esc(c.name) + ' (' + c.stage + ', since ' + c.stageSince + ')').join(' &middot; ') + '</p>';\nif (!Object.values(s.candidates).length) html += '<p style=\"color:#5f6368;\">No candidates logged yet. Add with POST /candidate {name, role}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, total: Object.values(s.candidates).length, moved: moved, hiredWeek: hiredWeek,\n  subject: 'Weekly hiring funnel: ' + Object.values(s.candidates).length + ' tracked, ' + hiredWeek + ' hired this week', html } }];"
+      },
+      "id": "1f0f8d5c-eee7-4c31-ad2e-1c45ede8d17a",
+      "name": "Weekly Funnel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5f1d6cb9-ce59-4015-a13f-62e366143113",
+      "name": "Send Funnel Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /candidate": {
+      "main": [
+        [
+          {
+            "node": "Add Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Candidate": {
+      "main": [
+        [
+          {
+            "node": "Respond Added",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /candidate-stage": {
+      "main": [
+        [
+          {
+            "node": "Move Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Stage": {
+      "main": [
+        [
+          {
+            "node": "Respond Moved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Candidate Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Candidate Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Hiring Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Funnel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Funnel": {
+      "main": [
+        [
+          {
+            "node": "Send Funnel Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

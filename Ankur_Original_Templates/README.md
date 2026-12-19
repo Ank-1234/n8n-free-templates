@@ -115,3 +115,15 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [20 Client Onboarding Checklist Bot](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/20_Client_Onboarding_Checklist.json)
 [21 Investor Update Composer](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/21_Investor_Update_Composer.json)
+
+---
+
+# Continuing daily additions (19 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 22 | Vendor Payment Tracker | POST /vendor-pay logs a vendor bill; POST /vendor-paid closes it | Sequential V-NNN ids, daily 8:30 AM IST sweep for bills due within 5 days plus overdue alerts with totals, Friday 5 PM IST weekly review with aging buckets (0-7/8-15/16-30/30+/overdue), top-5 vendor exposure table, paid-last-7-days roll-up |
+| 23 | Hiring Pipeline Tracker | POST /candidate adds a candidate; POST /candidate-stage moves it through applied/screening/interview/offer/hired/rejected | Full stage-history timeline per candidate, optional next-action dates, daily 9 AM IST digest of follow-ups due (slipping dates flagged red) plus a 7-day stuck-in-stage sweep, Monday 10 AM IST funnel report with stage counts, weekly moves, offers out and hires closed |
+
+[22 Vendor Payment Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/22_Vendor_Payment_Tracker.json)
+[23 Hiring Pipeline Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/23_Hiring_Pipeline_Tracker.json)
