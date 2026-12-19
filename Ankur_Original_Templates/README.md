@@ -76,3 +76,30 @@ sales, invoicing, support, cash, competition, client love, meetings, compliance,
 
 Same guarantees as batch 1: no API keys beyond your Gmail, no `require('crypto')`,
 workflow-state storage, IST-native schedules, fail-closed webhook validation.
+
+## Direct JSON links (click to open, then download / raw-copy for import)
+
+**Batch 1 (10 workflows)**
+
+1. [01 Inbox Triage + Priority Digest](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Email_Automation/01_Inbox_Triage_Priority_Digest.json)
+2. [02 AI Research Radar (arXiv + HN)](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/AI_ML/02_AI_Research_Radar.json)
+3. [03 Portfolio Drift Guard](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/03_Portfolio_Drift_Guard.json)
+4. [04 Expense Logger + Budget Caps](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Misc/04_Expense_Logger_Budget_Caps.json)
+5. [05 URL Watchdog + Weekly SLA Report](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/DevOps/05_URL_Watchdog_SLA_Report.json)
+6. [06 CSV Anomaly Sentinel](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Data_Analytics/06_CSV_Anomaly_Sentinel.json)
+7. [07 Worklog Standup Bot + Streak](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/07_Worklog_Standup_Bot_Streak.json)
+8. [08 FAQ Autoresponder (No-Key NLP)](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Misc/08_FAQ_Autoresponder_NoKey_NLP.json)
+9. [09 Deadline + Subscription Sentinel](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/09_Deadline_Subscription_Sentinel.json)
+10. [10 Weekly Newsletter Editor](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Social_Media/10_Weekly_Newsletter_Editor.json)
+
+**Batch 2 (9 business workflows)**
+
+11. [11 Lead Pipeline CRM](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/11_Lead_Pipeline_CRM.json)
+12. [12 Invoice Generator + Receivables Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/12_Invoice_Generator_Receivables.json)
+13. [13 Support Ticket Triage + SLA](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Support/13_Support_Ticket_Triage_SLA.json)
+14. [14 Cash Runway Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/14_Cash_Runway_Tracker.json)
+15. [15 Competitor Price Monitor](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/15_Competitor_Price_Monitor.json)
+16. [16 NPS + Testimonial Collector](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/16_NPS_Testimonial_Collector.json)
+17. [17 Meeting Action Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/17_Meeting_Action_Tracker.json)
+18. [18 GST Compliance Calendar](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/18_GST_Compliance_Calendar.json)
+19. [19 Weekly KPI Business Review](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/19_Weekly_KPI_Business_Review.json)
