@@ -103,3 +103,15 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 17. [17 Meeting Action Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/17_Meeting_Action_Tracker.json)
 18. [18 GST Compliance Calendar](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/18_GST_Compliance_Calendar.json)
 19. [19 Weekly KPI Business Review](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/19_Weekly_KPI_Business_Review.json)
+
+---
+
+# Batch 3 (added 19 Dec 2026, evening)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 20 | Client Onboarding Checklist Bot | POST /onboard {client, services[]} generates the full onboarding checklist | Per-service task maps (compliance audit, GST filing, bookkeeping, web dev, custom) with standard lead times, due dates auto-computed from start date, daily 8:15 AM due/overdue digest grouped by client, POST /onboard-done closes items |
+| 21 | Investor Update Composer | POST /investor-metric all month; the 1st at 10 AM IST drafts your investor update | Latest reading per metric with MoM delta, asks section via POST /investor-ask (cleared after use), month archive, lands as a DRAFT in your inbox only, never auto-sent to investors |
+
+[20 Client Onboarding Checklist Bot](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/20_Client_Onboarding_Checklist.json)
+[21 Investor Update Composer](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/21_Investor_Update_Composer.json)

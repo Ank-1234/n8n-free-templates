@@ -1,0 +1,269 @@
+{
+  "name": "Ankur Original: Client Onboarding Checklist Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "onboard",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2519e667-04ac-4044-b7de-0beb355f9ae8",
+      "name": "POST /onboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Onboard a client: POST /onboard {client, services[], start?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst client = String(b.client || '').trim().slice(0, 100);\nconst services = (Array.isArray(b.services) ? b.services : []).map(x => String(x).toLowerCase().trim());\nconst errors = [];\nif (!client) errors.push('client is required');\nif (!services.length) errors.push('at least one service is required');\nconst SERVICE_TASKS = {\n  compliance_audit: [\n    { task: 'Collect KYC, registration and licence documents', offset: 2 },\n    { task: 'Scope + risk assessment call with client', offset: 3 },\n    { task: 'Draft findings and remediation report', offset: 7 },\n    { task: 'Deliver report and walkthrough', offset: 10 }\n  ],\n  gst_filing: [\n    { task: 'Collect GST portal credentials and past returns', offset: 2 },\n    { task: 'Reconcile last month GSTR-1 vs GSTR-3B', offset: 5 },\n    { task: 'File current GSTR-1 (due 11th) and confirm ARN', offset: 11 },\n    { task: 'File current GSTR-3B (due 20th) and confirm ARN', offset: 20 }\n  ],\n  bookkeeping: [\n    { task: 'Get bank statement access + chart of accounts', offset: 2 },\n    { task: 'Import and classify last 3 months of entries', offset: 6 },\n    { task: 'First monthly books close + P&L snapshot', offset: 12 }\n  ],\n  web_development: [\n    { task: 'Requirements + sitemap freeze call', offset: 2 },\n    { task: 'Staging link shared for review', offset: 7 },\n    { task: 'UAT feedback round', offset: 12 },\n    { task: 'Go live + handover docs', offset: 18 }\n  ],\n  custom: [\n    { task: 'Kickoff call and scope note', offset: 2 },\n    { task: 'First deliverable milestone', offset: 7 },\n    { task: 'Wrap-up and feedback round', offset: 14 }\n  ]\n};\nif (errors.length) return [{ json: { ok: false, errors } }];\nconst start = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.start || '') ? new Date(b.start + 'T00:00:00Z') : new Date();\nconst items = [];\nfor (const svc of services) {\n  const tasks = SERVICE_TASKS[svc] || SERVICE_TASKS.custom;\n  for (const t of tasks) {\n    items.push({ service: SERVICE_TASKS[svc] ? svc : 'custom', task: t.task,\n      due: new Date(start.getTime() + t.offset * 86400000).toISOString().slice(0, 10), done: false });\n  }\n}\nconst s = $getWorkflowStaticData('global');\ns.onboarding = s.onboarding || {}; s.onbSeq = (s.onbSeq || 0) + 1;\nconst id = 'C' + String(s.onbSeq).padStart(3, '0');\ns.onboarding[id] = { id, client, services, items, added: new Date().toISOString().slice(0, 10) };\nif (Object.keys(s.onboarding).length > 300) { for (const k of Object.keys(s.onboarding).slice(0, 60)) delete s.onboarding[k]; }\nreturn [{ json: { ok: true, id, itemsCount: items.length, items } }];"
+      },
+      "id": "40b815f6-8ada-4975-92af-b7eb0d0f6b6c",
+      "name": "Generate Checklist",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "49073a69-d508-4afe-90eb-f0799869387d",
+      "name": "Respond Checklist",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "onboard-done",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "bb4a1808-0040-4fdd-9327-69823862920e",
+      "name": "POST /onboard-done",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark an onboarding item done: POST /onboard-done {id, index}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.onboarding = s.onboarding || {};\nconst ob = s.onboarding[String(b.id || '').trim()];\nif (!ob) return [{ json: { ok: false, error: 'unknown onboarding id' } }];\nconst idx = Number(b.index);\nif (!(idx >= 0 && idx < ob.items.length)) return [{ json: { ok: false, error: 'index out of range, ' + ob.items.length + ' items' } }];\nob.items[idx].done = true; ob.items[idx].doneAt = new Date().toISOString().slice(0, 10);\nconst open = ob.items.filter(i => !i.done).length;\nreturn [{ json: { ok: true, client: ob.client, task: ob.items[idx].task, remaining: open, complete: open === 0 } }];"
+      },
+      "id": "ff32e594-7a3e-4274-b1a3-4e72fda0c8ba",
+      "name": "Mark Done",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "4809c1b4-e79a-4092-b12c-543820b208c5",
+      "name": "Respond Done",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "e545eac0-3436-4a79-96a8-8b4536dd52b3",
+      "name": "Daily 8:15 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 8:15 AM IST: onboarding tasks due today or overdue, grouped by client.\nconst s = $getWorkflowStaticData('global');\ns.onboarding = s.onboarding || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst due = [];\nfor (const ob of Object.values(s.onboarding)) {\n  for (let i = 0; i < ob.items.length; i++) {\n    const it = ob.items[i];\n    if (!it.done && it.due <= today) due.push({ id: ob.id, client: ob.client, service: it.service, task: it.task, due: it.due, overdue: it.due < today, ref: ob.id + ':' + i });\n  }\n}\nif (!due.length) return [{ json: { send: false } }];\ndue.sort((a, b) => a.due.localeCompare(b.due));\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nreturn [{ json: { send: true,\n  subject: 'Onboarding: ' + due.length + ' task' + (due.length > 1 ? 's' : '') + ' due today or overdue',\n  html: '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Client onboarding checklist, ' + today + '</h2>' +\n   due.map(d => '<p style=\"margin:8px 0;\"><b>' + esc(d.client) + '</b> <span style=\"color:#5f6368;\">[' + esc(d.service) + ']</span><br>' +\n   esc(d.task) + ' <span style=\"color:' + (d.overdue ? '#c5221f' : '#5f6368') + ';\">(due ' + d.due + (d.overdue ? ', OVERDUE' : '') + ', ref ' + d.ref + ')</span></p>').join('') +\n   '<p style=\"color:#5f6368;font-size:12px;\">Mark done with POST /onboard-done {id, index}. Checklist generated per service with standard lead times.</p></div>' } }];"
+      },
+      "id": "c5464ae8-e70c-49a9-956e-ea49a19e0299",
+      "name": "Checklist Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "59115aa3-509c-428f-bf02-1a62c6830dd2",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "05fb93a8-4ac1-47e9-9dd0-969aa0f3b5d9",
+      "name": "Tasks Due?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "375a0590-b278-4efc-bc0a-216f47456a39",
+      "name": "Send Onboarding Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /onboard": {
+      "main": [
+        [
+          {
+            "node": "Generate Checklist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Checklist": {
+      "main": [
+        [
+          {
+            "node": "Respond Checklist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /onboard-done": {
+      "main": [
+        [
+          {
+            "node": "Mark Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Done": {
+      "main": [
+        [
+          {
+            "node": "Respond Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:15 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Checklist Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checklist Sweep": {
+      "main": [
+        [
+          {
+            "node": "Tasks Due?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tasks Due?": {
+      "main": [
+        [
+          {
+            "node": "Send Onboarding Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

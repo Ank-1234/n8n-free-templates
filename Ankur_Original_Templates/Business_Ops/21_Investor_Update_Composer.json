@@ -1,0 +1,224 @@
+{
+  "name": "Ankur Original: Investor Update Composer",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "investor-metric",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b9bf6b3f-b34f-4edb-b1ca-184a6e7605de",
+      "name": "POST /investor-metric",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a metric: POST /investor-metric {label, value, unit?, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst label = String(b.label || '').trim().slice(0, 40);\nconst value = Number(b.value);\nif (!label || !isFinite(value)) return [{ json: { ok: false, error: 'send {\"label\": \"MRR\", \"value\": 12000, \"note\": \"optional\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.imetrics = s.imetrics || {};\ns.imetrics[label] = s.imetrics[label] || [];\ns.imetrics[label].push({ month: new Date(Date.now() + 19800000).toISOString().slice(0, 7), value,\n  unit: String(b.unit || '').slice(0, 10), note: String(b.note || '').slice(0, 160) });\nif (s.imetrics[label].length > 36) s.imetrics[label] = s.imetrics[label].slice(-24);\nreturn [{ json: { ok: true, label, value, readings: s.imetrics[label].length } }];"
+      },
+      "id": "b81d5a92-9434-4dc1-b126-e89d1e624189",
+      "name": "Validate Metric",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "1cfdb712-023a-4abd-ba79-c17f626f9bec",
+      "name": "Respond Metric",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "investor-ask",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5384cb13-912a-4877-ac77-aabf79915b54",
+      "name": "POST /investor-ask",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Park an ask for the next investor update: POST /investor-ask {ask, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst ask = String(b.ask || '').trim().slice(0, 200);\nif (!ask) return [{ json: { ok: false, error: 'send {\"ask\": \"intro to NBFC partners\", \"note\": \"optional\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.iasks = s.iasks || [];\ns.iasks.push({ ask, note: String(b.note || '').slice(0, 160), month: new Date(Date.now() + 19800000).toISOString().slice(0, 7) });\nif (s.iasks.length > 30) s.iasks = s.iasks.slice(-20);\nreturn [{ json: { ok: true, ask, queued: s.iasks.length } }];"
+      },
+      "id": "c3f3ad0b-636e-4bda-994d-5b9ce75557a8",
+      "name": "Park Ask",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "8cd62ec1-4b4e-441d-bf18-e3cdf7c66e59",
+      "name": "Respond Ask",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "a9667736-3f07-4fa2-be4e-17523ec57863",
+      "name": "Monthly 1st 10:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monthly 1st 10 AM IST: compose the investor update draft for the PREVIOUS month and mail it to you (never auto-sent to investors).\nconst s = $getWorkflowStaticData('global');\ns.imetrics = s.imetrics || {}; s.iasks = s.iasks || [];\nconst prevDate = new Date(Date.now() + 19800000);\nprevDate.setMonth(prevDate.getMonth() - 1);\nconst month = prevDate.toISOString().slice(0, 7);\nconst rows = [];\nfor (const [label, readings] of Object.entries(s.imetrics)) {\n  const cur = readings[readings.length - 1];\n  if (!cur) continue;\n  const prior = readings.length > 1 ? readings[readings.length - 2] : null;\n  const delta = prior && prior.value !== 0 ? ((cur.value - prior.value) / Math.abs(prior.value)) * 100 : null;\n  rows.push({ label, value: cur.value, unit: cur.unit || '', delta, note: cur.note || '' });\n}\nconst asks = s.iasks.splice(0); // take and clear\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Investor update draft - ' + month + '</h2>';\nif (!rows.length) {\n  html += '<p>No metrics logged yet. POST /investor-metric {label, value, note} through the month; this composer drafts the update on the 1st.</p></div>';\n  return [{ json: { send: true, rows: [], asks: [], subject: 'Investor update draft (' + month + '): empty, log metrics first', html } }];\n}\nhtml += '<h3 style=\"color:#1a73e8;\">Metrics</h3><table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">' +\n '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Metric</th><th align=\"right\">Latest</th><th align=\"right\">MoM</th></tr>' +\n rows.map(r => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(r.label) + (r.note ? '<br><span style=\"color:#5f6368;font-size:12px;\">' + esc(r.note) + '</span>' : '') +\n '</td><td align=\"right\">' + r.value.toLocaleString('en-IN') + ' ' + esc(r.unit) + '</td>' +\n '<td align=\"right\" style=\"color:' + (r.delta === null ? '#5f6368' : r.delta >= 0 ? '#188038' : '#c5221f') + ';\">' + (r.delta === null ? 'first reading' : (r.delta >= 0 ? '+' : '') + r.delta.toFixed(1) + '%') + '</td></tr>').join('') + '</table>';\nhtml += '<h3 style=\"color:#b7791f;\">Asks</h3>' + (asks.length ? '<ul>' + asks.map(a => '<li>' + esc(a.ask) + (a.note ? ' <span style=\"color:#5f6368;font-size:12px;\">(' + esc(a.note) + ')</span>' : '') + '</li>').join('') + '</ul>' : '<p style=\"color:#5f6368;\">No asks logged this month.</p>');\nhtml += '<h3 style=\"color:#188038;\">How to send</h3><p style=\"color:#5f6368;font-size:13px;\">This is a DRAFT in your inbox only. Review, edit the intro line in your own voice, then forward to your investors yourself.</p></div>';\nreturn [{ json: { send: true, rows, asksCleared: asks.length,\n  subject: 'Investor update draft (' + month + ') - review before sending', html } }];"
+      },
+      "id": "f186f1e1-f936-4c90-b2d7-4df0b26a33a5",
+      "name": "Compose Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "1e110e93-50b1-4617-b96a-7cb5d33b22ac",
+      "name": "Send Draft to You",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /investor-metric": {
+      "main": [
+        [
+          {
+            "node": "Validate Metric",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Metric": {
+      "main": [
+        [
+          {
+            "node": "Respond Metric",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /investor-ask": {
+      "main": [
+        [
+          {
+            "node": "Park Ask",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Park Ask": {
+      "main": [
+        [
+          {
+            "node": "Respond Ask",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly 1st 10:00 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Compose Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Update": {
+      "main": [
+        [
+          {
+            "node": "Send Draft to You",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
