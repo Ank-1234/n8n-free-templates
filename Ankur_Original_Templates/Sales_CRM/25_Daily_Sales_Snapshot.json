@@ -1,0 +1,304 @@
+{
+  "name": "Ankur Original: Daily Sales Snapshot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sale",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d4ee35ef-5615-446b-a44a-ba8848f54973",
+      "name": "POST /sale",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a sale: POST /sale {amount, channel?, customer?, note?, key?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst amount = Number(b.amount);\nif (!(amount > 0)) return [{ json: { ok: false, error: 'send {\"amount\": 45000, \"channel\": \"optional\", \"customer\": \"optional\", \"key\": \"optional idempotency key\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.sales = s.sales || [];\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst key = b.key ? String(b.key).slice(0, 40) : '';\nif (key && s.sales.some(x => x.key === key)) return [{ json: { ok: true, duplicate: true, key: key } }];\ns.sales.push({ key: key, amount: Math.round(amount * 100) / 100,\n  channel: String(b.channel || 'direct').toLowerCase().slice(0, 30), customer: String(b.customer || '').slice(0, 60),\n  note: String(b.note || '').slice(0, 120), date: today });\nif (s.sales.length > 2000) s.sales = s.sales.slice(-1500);\nreturn [{ json: { ok: true, todayTotal: s.sales.filter(x => x.date === today).reduce((t, x) => t + x.amount, 0), logged: amount } }];"
+      },
+      "id": "927c0602-80a7-45ad-875e-d56730b2fe78",
+      "name": "Log Sale",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "a4096496-2014-48a5-840f-9bf1de75e27d",
+      "name": "Respond Sale",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sale-target",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9126f0b2-48e4-4997-bfc1-f009f622bd42",
+      "name": "POST /sale-target",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Set the monthly sales target: POST /sale-target {amount}\nconst b = $input.first().json.body || $input.first().json || {};\nconst amount = Number(b.amount);\nif (!(amount > 0)) return [{ json: { ok: false, error: 'send {\"amount\": 500000}' } }];\nconst s = $getWorkflowStaticData('global');\ns.target = Math.round(amount * 100) / 100;\nreturn [{ json: { ok: true, target: s.target } }];"
+      },
+      "id": "cd2c5a4f-c11e-4ffe-910c-ba8aabbe6ddf",
+      "name": "Set Target",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "61710a05-ccc3-474a-84e0-0915d6bb3efb",
+      "name": "Respond Target",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 14 * * *"
+            }
+          ]
+        }
+      },
+      "id": "ace8869f-0dbb-4593-b10d-100a745c8733",
+      "name": "Daily 8:30 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 8:30 PM IST: end-of-day sales snapshot with target pace projection.\nconst s = $getWorkflowStaticData('global');\ns.sales = s.sales || []; s.target = s.target || 0;\nconst today = new Date(Date.now() + 19800000);\nconst t0 = today.toISOString().slice(0, 10);\nconst sum = arr => arr.reduce((t, x) => t + x.amount, 0);\nconst daySales = s.sales.filter(x => x.date === t0);\nconst dayTotal = sum(daySales);\nconst yTotal = sum(s.sales.filter(x => x.date === new Date(today.getTime() - 86400000).toISOString().slice(0, 10)));\nconst lwTotal = sum(s.sales.filter(x => x.date === new Date(today.getTime() - 7 * 86400000).toISOString().slice(0, 10)));\nconst roll7 = sum(s.sales.filter(x => x.date >= new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10)));\nconst byChannel = {};\nfor (const x of daySales) byChannel[x.channel] = (byChannel[x.channel] || 0) + x.amount;\nconst best = Object.entries(byChannel).sort((a, b) => b[1] - a[1])[0] || null;\nconst month = t0.slice(0, 7);\nconst monthTotal = sum(s.sales.filter(x => x.date.slice(0, 7) === month));\nconst dom = Number(t0.slice(8, 10));\nconst dim = new Date(Date.UTC(Number(t0.slice(0, 4)), Number(t0.slice(5, 7)), 0)).getUTCDate();\nconst projected = dom ? Math.round((monthTotal / dom) * dim) : 0;\nlet streak = 0;\nfor (let i = 1; i <= 30; i++) {\n  const d = new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10);\n  if (sum(s.sales.filter(x => x.date === d)) > 0) break;\n  streak++;\n}\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst rel = (cur, ref) => ref > 0 ? ((cur - ref) / ref * 100) : null;\nconst dy = rel(dayTotal, yTotal), dw = rel(dayTotal, lwTotal);\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:' + (dayTotal === 0 ? '#c5221f' : '#188038') + ';\">Sales snapshot, ' + t0 + '</h2>' +\n  '<p style=\"font-size:16px;\">Today: <b>' + money(dayTotal) + '</b> across ' + daySales.length + ' sale' + (daySales.length === 1 ? '' : 's') +\n  (best ? ' &middot; best channel: <b>' + esc(best[0]) + '</b> (' + money(best[1]) + ')' : '') + '</p>' +\n  '<p>' + (dy === null ? 'No sales logged yesterday, so no day-over-day read.' :\n    'Vs yesterday: ' + money(yTotal) + ' (<span style=\"color:' + (dy >= 0 ? '#188038' : '#c5221f') + ';\">' + (dy >= 0 ? '+' : '') + dy.toFixed(0) + '%</span>)') +\n  (dw === null ? '' : ' &middot; vs same weekday last week: ' + (dw >= 0 ? '+' : '') + dw.toFixed(0) + '%') + '</p>' +\n  '<p style=\"color:#5f6368;\">Rolling 7 days: <b>' + money(roll7) + '</b> &middot; month to date: <b>' + money(monthTotal) + '</b></p>';\nif (streak >= 2 && dayTotal === 0) html += '<p style=\"color:#c5221f;\"><b>' + streak + '-day zero-sale streak:</b> nothing has closed since. Worth a look tomorrow.</p>';\nif (s.target > 0) {\n  const pct = Math.round((monthTotal / s.target) * 100);\n  const reqDaily = Math.max(0, (s.target - monthTotal) / Math.max(1, dim - dom + 1));\n  html += '<p>Month target: ' + money(s.target) + ' (<b>' + pct + '%</b> done). At today\\'s pace the month ends near <b>' + money(projected) + '</b>' +\n    (projected >= s.target ? ' <span style=\"color:#188038;\">(target beaten)</span>' : ' &middot; needed from tomorrow: <b style=\"color:#b7791f;\">' + money(Math.round(reqDaily)) + '/day</b>') + '.</p>';\n}\nif (daySales.length) {\n  html += '<h3 style=\"color:#1a73e8;\">Today\\'s sales</h3>' + daySales.map(x => '<p style=\"margin:4px 0;\">' + money(x.amount) + ' &middot; ' + esc(x.channel) +\n    (x.customer ? ' &middot; ' + esc(x.customer) : '') + (x.note ? ' <span style=\"color:#5f6368;\">(' + esc(x.note) + ')</span>' : '') + '</p>').join('');\n}\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Log with POST /sale {amount, channel}. Set a monthly target with POST /sale-target {amount}.</p></div>';\nconst alert = (streak >= 3 && dayTotal === 0) ? ' (ALERT: ' + streak + '-day dry streak) ' : ' ';\nreturn [{ json: { send: true, dayTotal: dayTotal, count: daySales.length, streak: streak,\n  subject: 'Sales snapshot ' + alert.trim() + ': ' + money(dayTotal) + ' today, ' + money(roll7) + ' rolling 7d', html } }];"
+      },
+      "id": "8bb33d35-4a59-4c78-9435-27c23b176155",
+      "name": "Daily Snapshot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "301dd2fa-435b-44bf-8500-f0e8ed36a7c9",
+      "name": "Send Snapshot",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "e973fe51-f559-4373-a457-4cecdcba29eb",
+      "name": "Monday 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 9 AM IST: weekly sales review.\nconst s = $getWorkflowStaticData('global');\ns.sales = s.sales || []; s.target = s.target || 0;\nconst today = new Date(Date.now() + 19800000);\nconst t0 = today.toISOString().slice(0, 10);\nconst weekAgo = new Date(today.getTime() - 7 * 86400000).toISOString().slice(0, 10);\nconst twoAgo = new Date(today.getTime() - 14 * 86400000).toISOString().slice(0, 10);\nconst week = s.sales.filter(x => x.date >= weekAgo && x.date < t0);\nconst prior = s.sales.filter(x => x.date >= twoAgo && x.date < weekAgo);\nconst sum = arr => arr.reduce((t, x) => t + x.amount, 0);\nconst wkTotal = sum(week), prTotal = sum(prior);\nconst delta = prTotal > 0 ? ((wkTotal - prTotal) / prTotal) * 100 : null;\nconst byChannel = {}, byCustomer = {}, byDay = {};\nfor (const x of week) {\n  byChannel[x.channel] = (byChannel[x.channel] || 0) + x.amount;\n  if (x.customer) byCustomer[x.customer] = (byCustomer[x.customer] || 0) + x.amount;\n  byDay[x.date] = (byDay[x.date] || 0) + x.amount;\n}\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly sales review</h2>' +\n  '<p style=\"font-size:15px;\">Last 7 days: <b>' + money(wkTotal) + '</b> across ' + week.length + ' sale' + (week.length === 1 ? '' : 's') +\n  (week.length ? ', avg ticket <b>' + money(Math.round(wkTotal / week.length)) + '</b>' : '') +\n  (delta === null ? '' : ' &middot; vs prior week: <span style=\"color:' + (delta >= 0 ? '#188038' : '#c5221f') + ';\">' + (delta >= 0 ? '+' : '') + delta.toFixed(0) + '%</span>') + '</p>';\nif (Object.keys(byDay).length) {\n  html += '<h3 style=\"color:#1a73e8;\">By day</h3><table cellpadding=\"5\" style=\"border-collapse:collapse;\">' +\n    '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Date</th><th align=\"right\">Amount</th></tr>' +\n    Object.entries(byDay).sort().map(([d, amt]) => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + d + '</td><td align=\"right\">' + money(amt) + '</td></tr>').join('') + '</table>';\n}\nconst chans = Object.entries(byChannel).sort((a, b) => b[1] - a[1]);\nif (chans.length) html += '<h3 style=\"color:#b7791f;\">By channel</h3><ul>' +\n  chans.map(([c, amt]) => '<li>' + esc(c) + ' &ndash; ' + money(amt) + ' (' + Math.round(amt / wkTotal * 100) + '%)</li>').join('') + '</ul>';\nconst custs = Object.entries(byCustomer).sort((a, b) => b[1] - a[1]).slice(0, 5);\nif (custs.length) html += '<h3 style=\"color:#188038;\">Top customers</h3><ul>' +\n  custs.map(([c, amt]) => '<li>' + esc(c) + ' &ndash; ' + money(amt) + '</li>').join('') + '</ul>';\nif (!week.length) html += '<p style=\"color:#c5221f;\">No sales logged in the last 7 days. Log with POST /sale {amount}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, weekTotal: wkTotal, count: week.length,\n  subject: 'Weekly sales review: ' + money(wkTotal) + ' across ' + week.length + ' sales', html } }];"
+      },
+      "id": "b6356944-a20e-4734-a460-8abca42a2b2a",
+      "name": "Weekly Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "705f9b1e-dca4-41f6-bb0e-365abd7ff6b6",
+      "name": "Send Weekly Review",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /sale": {
+      "main": [
+        [
+          {
+            "node": "Log Sale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Sale": {
+      "main": [
+        [
+          {
+            "node": "Respond Sale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /sale-target": {
+      "main": [
+        [
+          {
+            "node": "Set Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Target": {
+      "main": [
+        [
+          {
+            "node": "Respond Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:30 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Daily Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Send Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

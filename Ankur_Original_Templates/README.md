@@ -127,3 +127,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [22 Vendor Payment Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/22_Vendor_Payment_Tracker.json)
 [23 Hiring Pipeline Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/23_Hiring_Pipeline_Tracker.json)
+
+# Continuing daily additions (20 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 24 | Document Expiry Sentinel | POST /doc-add tracks any document's expiry (licences, insurance, domains, agreements); POST /doc-renewed resets it | Tiered alerts (30/14/7/today/expired) firing once per tier per expiry value, renewal history per document, daily 8:45 AM IST sweep grouped worst-first, monthly 1st 10 AM IST expiry calendar with last-month renewals and portfolio-by-type breakdown |
+| 25 | Daily Sales Snapshot | POST /sale logs every sale; the 8:30 PM IST snapshot mails your day | Idempotency keys, day-over-day and same-weekday-last-week deltas, rolling 7-day and month-to-date totals, best channel of the day, target pacing via POST /sale-target with month-end projection and required daily run-rate, 3-day zero-sale streak alert in the subject, Monday 9 AM weekly review by day/channel/top customers |
+
+[24 Document Expiry Sentinel](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/24_Document_Expiry_Sentinel.json)
+[25 Daily Sales Snapshot](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/25_Daily_Sales_Snapshot.json)

@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Document Expiry Sentinel",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "doc-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5d132842-e6e3-473c-b8e6-11e946d7832e",
+      "name": "POST /doc-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add a document to track: POST /doc-add {name, expires, type?, owner?, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst name = String(b.name || '').trim().slice(0, 80);\nconst expires = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.expires || '') ? b.expires : '';\nif (!name || !expires) return [{ json: { ok: false, error: 'send {\"name\": \"GST registration\", \"expires\": \"YYYY-MM-DD\", \"type\": \"optional\", \"owner\": \"optional\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.docs = s.docs || {}; s.docSeq = (s.docSeq || 0) + 1;\nconst id = 'D' + String(s.docSeq).padStart(3, '0');\ns.docs[id] = { id, name, type: String(b.type || 'compliance').toLowerCase().slice(0, 30),\n  owner: String(b.owner || '').slice(0, 60), note: String(b.note || '').slice(0, 160), expires,\n  added: new Date(Date.now() + 19800000).toISOString().slice(0, 10), renewals: [], fired: {} };\nif (Object.keys(s.docs).length > 300) { for (const k of Object.keys(s.docs).slice(0, 60)) delete s.docs[k]; }\nreturn [{ json: { ok: true, id, name, expires } }];"
+      },
+      "id": "fb4310db-db83-43e8-883f-1e46937f4abc",
+      "name": "Add Document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "cf3b7086-0843-4867-b142-9b319d737167",
+      "name": "Respond Added",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "doc-renewed",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "37f6ca9e-86b1-470b-b91a-11eb2a83438b",
+      "name": "POST /doc-renewed",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Renew a tracked document: POST /doc-renewed {id, expires}\nconst b = $input.first().json.body || $input.first().json || {};\nconst expires = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.expires || '') ? b.expires : '';\nconst s = $getWorkflowStaticData('global');\ns.docs = s.docs || {};\nconst d = s.docs[String(b.id || '').trim().toUpperCase()];\nif (!d) return [{ json: { ok: false, error: 'unknown document id' } }];\nif (!expires) return [{ json: { ok: false, error: 'expires must be YYYY-MM-DD' } }];\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nd.renewals.push({ from: d.expires, to: expires, on: today });\nd.expires = expires; d.fired = {};\nreturn [{ json: { ok: true, id: d.id, name: d.name, expires: expires, renewals: d.renewals.length } }];"
+      },
+      "id": "50a3fef1-3b16-469f-8df8-65be495df953",
+      "name": "Renew Document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "950eaf9d-8f73-446e-80d5-4be1d7368142",
+      "name": "Respond Renewed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "5a874ff9-63ab-4375-8e2d-3d56e93fbb46",
+      "name": "Daily 8:45 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 8:45 AM IST: tiered expiry alerts; each tier fires once per expiry value.\nconst s = $getWorkflowStaticData('global');\ns.docs = s.docs || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst alerts = [];\nfor (const d of Object.values(s.docs)) {\n  const dd = Math.floor((new Date(d.expires + 'T00:00:00Z') - new Date(today + 'T00:00:00Z')) / 86400000);\n  let tier = null;\n  if (dd < 0) tier = 'expired';\n  else if (dd === 0) tier = 'today';\n  else if (dd <= 7) tier = '7d';\n  else if (dd <= 14) tier = '14d';\n  else if (dd <= 30) tier = '30d';\n  if (!tier) continue;\n  d.fired = d.fired || {};\n  if (d.fired[tier] === d.expires) continue;\n  d.fired[tier] = d.expires;\n  alerts.push({ d: d, dd: dd, tier: tier });\n}\nif (!alerts.length) return [{ json: { send: false } }];\nalerts.sort((a, b) => a.dd - b.dd);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst LABEL = { expired: 'EXPIRED', today: 'expires TODAY', '7d': 'within 7 days', '14d': 'within 14 days', '30d': 'within 30 days' };\nconst COLOR = { expired: '#c5221f', today: '#c5221f', '7d': '#b7791f', '14d': '#b7791f', '30d': '#1a73e8' };\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Document expiry alerts, ' + today + '</h2>';\nfor (const tier of ['expired', 'today', '7d', '14d', '30d']) {\n  const grp = alerts.filter(a => a.tier === tier);\n  if (!grp.length) continue;\n  html += '<h3 style=\"color:' + COLOR[tier] + ';\">' + LABEL[tier] + ' (' + grp.length + ')</h3>' +\n    grp.map(a => '<p style=\"margin:6px 0;\"><b>' + esc(a.d.name) + '</b>' + (a.d.type !== 'compliance' ? ' <span style=\"color:#5f6368;\">[' + esc(a.d.type) + ']</span>' : '') +\n      ' &ndash; ' + (a.tier === 'expired' ? '<b style=\"color:#c5221f;\">expired ' + (-a.dd) + ' day' + (-a.dd === 1 ? '' : 's') + ' ago (' + a.d.expires + ')</b>'\n      : 'expires ' + a.d.expires + ' (in ' + a.dd + ' day' + (a.dd === 1 ? '' : 's') + ')') +\n      (a.d.owner ? ', owner ' + esc(a.d.owner) : '') + ', ref ' + a.d.id + '</p>').join('');\n}\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Renewed? POST /doc-renewed {id, expires} resets the alert cycle. Each alert tier fires once per expiry.</p></div>';\nconst worst = alerts[0].tier === 'expired' ? alerts.length + ' EXPIRED/urgent' : alerts.length + ' upcoming';\nreturn [{ json: { send: true, count: alerts.length,\n  subject: 'Doc expiry: ' + worst + ' (nearest ' + alerts[0].d.expires + ')', html } }];"
+      },
+      "id": "39a4c3c1-c8c6-4462-9636-afb647c6726d",
+      "name": "Expiry Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a3debe95-7648-47d7-83be-000908f4a306",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5afbb473-e667-496d-b097-92402bcae7d9",
+      "name": "Anything Expiring?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "2726ac0e-2508-45a0-b59c-99e71fc23d55",
+      "name": "Send Expiry Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "ea985923-b5b0-4e95-ba15-c77507bd643b",
+      "name": "Monthly 1st 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monthly 1st 10 AM IST: full expiry calendar for the new month.\nconst s = $getWorkflowStaticData('global');\ns.docs = s.docs || {};\nconst now = new Date(Date.now() + 19800000);\nconst month = now.toISOString().slice(0, 7);\nconst prev = new Date(now); prev.setMonth(prev.getMonth() - 1);\nconst prevMonth = prev.toISOString().slice(0, 7);\nconst thisMonth = Object.values(s.docs).filter(d => d.expires.slice(0, 7) === month).sort((a, b) => a.expires.localeCompare(b.expires));\nconst renewedLast = Object.values(s.docs).filter(d => d.renewals.some(r => r.on.slice(0, 7) === prevMonth));\nconst byType = {};\nfor (const d of Object.values(s.docs)) byType[d.type] = (byType[d.type] || 0) + 1;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Expiry calendar, ' + month + '</h2>';\nif (thisMonth.length) {\n  html += '<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;\">' +\n    '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Date</th><th align=\"left\">Document</th><th align=\"left\">Owner</th></tr>' +\n    thisMonth.map(d => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + d.expires + '</td><td><b>' + esc(d.name) + '</b>' +\n      (d.type !== 'compliance' ? ' <span style=\"color:#5f6368;\">[' + esc(d.type) + ']</span>' : '') + (d.renewals.length ? ' <span style=\"color:#188038;\">(' + d.renewals.length + 'x renewed)</span>' : '') +\n      '</td><td>' + esc(d.owner || '-') + '</td></tr>').join('') + '</table>';\n} else {\n  html += '<p style=\"color:#5f6368;\">Nothing expires this month. Track documents with POST /doc-add {name, expires}.</p>';\n}\nif (renewedLast.length) html += '<h3 style=\"color:#188038;\">Renewed last month (' + renewedLast.length + ')</h3><ul>' +\n  renewedLast.map(d => '<li>' + esc(d.name) + ' &rarr; now valid to ' + d.expires + '</li>').join('') + '</ul>';\nhtml += '<h3 style=\"color:#1a73e8;\">Portfolio by type</h3><p>' +\n  Object.entries(byType).map(([t, n]) => esc(t) + ': ' + n).join(' &middot; ') + '</p></div>';\nreturn [{ json: { send: true, expiring: thisMonth.length, renewed: renewedLast.length,\n  subject: 'Expiry calendar ' + month + ': ' + thisMonth.length + ' document' + (thisMonth.length === 1 ? '' : 's') + ' due', html } }];"
+      },
+      "id": "7fae250e-9d3c-4e9b-881c-07eaf729389f",
+      "name": "Monthly Calendar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "9de9c5a0-78fd-4561-8bb7-c14d240104e4",
+      "name": "Send Monthly View",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /doc-add": {
+      "main": [
+        [
+          {
+            "node": "Add Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Document": {
+      "main": [
+        [
+          {
+            "node": "Respond Added",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /doc-renewed": {
+      "main": [
+        [
+          {
+            "node": "Renew Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Renew Document": {
+      "main": [
+        [
+          {
+            "node": "Respond Renewed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:45 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Expiry Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expiry Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything Expiring?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything Expiring?": {
+      "main": [
+        [
+          {
+            "node": "Send Expiry Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly 1st 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Monthly Calendar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly Calendar": {
+      "main": [
+        [
+          {
+            "node": "Send Monthly View",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
