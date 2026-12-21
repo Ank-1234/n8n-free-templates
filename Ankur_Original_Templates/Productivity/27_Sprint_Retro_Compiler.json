@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Sprint Retro Compiler",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "retro-item",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e1a546e7-29f1-48ba-bf7e-e965832d6ff9",
+      "name": "POST /retro-item",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add a retro item: POST /retro-item {kind, text, sprint?, owner?}\nconst KINDS = ['went-well', 'improve', 'action'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst kind = String(b.kind || '').toLowerCase().trim();\nconst text = String(b.text || '').trim().slice(0, 240);\nif (!KINDS.includes(kind) || !text) return [{ json: { ok: false, error: 'send {\"kind\": \"went-well|improve|action\", \"text\": \"...\", \"owner\": \"optional for actions\", \"sprint\": \"optional\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.retro = s.retro || {}; s.retroSeq = (s.retroSeq || 0) + 1;\nconst id = 'R' + String(s.retroSeq).padStart(3, '0');\ns.retro[id] = { id, kind, text, owner: String(b.owner || '').slice(0, 60), sprint: String(b.sprint || '').slice(0, 30),\n  added: new Date(Date.now() + 19800000).toISOString().slice(0, 10), open: kind === 'action', closed: '' };\nif (Object.keys(s.retro).length > 500) { for (const k of Object.keys(s.retro).slice(0, 100)) delete s.retro[k]; }\nreturn [{ json: { ok: true, id, kind, text } }];"
+      },
+      "id": "a69ff5d6-c32e-4d3b-a372-7f6c301699b8",
+      "name": "Add Item",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "36557679-9c5d-4003-aed9-7e3b8db38d0e",
+      "name": "Respond Item",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "retro-done",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f4f9244f-9fa9-4ea2-ae65-f609eb09ec90",
+      "name": "POST /retro-done",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Close a retro action: POST /retro-done {id}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.retro = s.retro || {};\nconst it = s.retro[String(b.id || '').trim().toUpperCase()];\nif (!it) return [{ json: { ok: false, error: 'unknown item id' } }];\nif (it.kind !== 'action') return [{ json: { ok: false, error: 'not an action item' } }];\nif (!it.open) return [{ json: { ok: true, id: it.id, already: true } }];\nit.open = false;\nit.closed = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nreturn [{ json: { ok: true, id: it.id, text: it.text, closed: it.closed } }];"
+      },
+      "id": "b3da588b-9b6a-4fcd-a37f-820bbee5abc5",
+      "name": "Close Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "58545e22-5c52-45f4-b2ec-4e9a238aba39",
+      "name": "Respond Done",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 12 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "e4737aa0-beb7-44cb-8f31-821f5213f7fb",
+      "name": "Friday 6 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 6 PM IST: compile the week's retro, themes clustered, chronic issues flagged.\nconst s = $getWorkflowStaticData('global');\ns.retro = s.retro || {};\nconst cutoff = new Date(Date.now() + 19800000 - 7 * 86400000).toISOString().slice(0, 10);\nconst items = Object.values(s.retro).filter(x => x.added >= cutoff);\nconst old = Object.values(s.retro).filter(x => x.added < cutoff && x.kind === 'improve');\nconst STOP = ['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'not', 'are', 'was', 'were', 'but', 'our', 'have', 'has', 'need', 'should', 'when', 'there'];\nconst toks = t => String(t).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/).filter(w => w.length > 2 && !STOP.includes(w));\nconst improves = items.filter(x => x.kind === 'improve');\nconst clusters = [];\nfor (const it of improves) {\n  const tw = toks(it.text);\n  let placed = false;\n  for (const cl of clusters) {\n    const overlap = cl.words.filter(w => tw.includes(w)).length;\n    if (tw.length && overlap / Math.max(1, Math.min(tw.length, cl.words.length)) >= 0.34) {\n      cl.items.push(it); cl.words = Array.from(new Set(cl.words.concat(tw))); placed = true; break;\n    }\n  }\n  if (!placed) clusters.push({ items: [it], words: tw.slice() });\n}\nfor (const cl of clusters) {\n  cl.chronic = old.some(o => { const ow = toks(o.text); const ov = ow.filter(w => cl.words.includes(w)).length; return ow.length && ov / Math.max(1, Math.min(ow.length, cl.words.length)) >= 0.4; });\n}\nconst well = items.filter(x => x.kind === 'went-well');\nconst actions = items.filter(x => x.kind === 'action');\nconst closed = Object.values(s.retro).filter(x => x.kind === 'action' && !x.open && x.closed >= cutoff);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:680px;\"><h2 style=\"color:#202124;\">Sprint retro draft, ' + new Date(Date.now() + 19800000).toISOString().slice(0, 10) + '</h2>';\nhtml += '<h3 style=\"color:#188038;\">What went well (' + well.length + ')</h3>' +\n  (well.length ? '<ul>' + well.map(x => '<li>' + esc(x.text) + (x.sprint ? ' <span style=\"color:#5f6368;\">(' + esc(x.sprint) + ')</span>' : '') + '</li>').join('') + '</ul>' : '<p style=\"color:#5f6368;\">Nothing logged this week. POST /retro-item {kind, text} during the sprint.</p>');\nhtml += '<h3 style=\"color:#b7791f;\">To improve (' + improves.length + (clusters.length !== improves.length ? ', ' + clusters.length + ' themes' : '') + ')</h3>';\nif (clusters.length) {\n  html += '<ul>' + clusters.map(cl => '<li>' + (cl.chronic ? '<b style=\"color:#c5221f;\">[recurring]</b> ' : '') +\n    cl.items.map(x => esc(x.text)).join(' &middot; ') + (cl.items.length > 1 ? ' <span style=\"color:#5f6368;\">(grouped, ' + cl.items.length + ' mentions)</span>' : '') + '</li>').join('') + '</ul>';\n} else html += '<p style=\"color:#5f6368;\">No improve items logged.</p>';\nhtml += '<h3 style=\"color:#1a73e8;\">Action items</h3>';\nhtml += '<p><b>Open (' + actions.filter(x => x.open).length + '):</b> ' +\n  (actions.filter(x => x.open).length ? actions.filter(x => x.open).map(x => esc(x.text) + (x.owner ? ' &rarr; ' + esc(x.owner) : '') + ' [ref ' + x.id + ']').join('; ') : 'none new') + '</p>';\nhtml += '<p><b>Closed this week (' + closed.length + '):</b> ' +\n  (closed.length ? closed.map(x => esc(x.text)).join('; ') : 'none') + '</p>';\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Close an action with POST /retro-done {id}. Recurring = theme also seen in earlier sprints.</p></div>';\nreturn [{ json: { send: true, items: items.length, chronic: clusters.filter(c => c.chronic).length,\n  subject: 'Sprint retro draft: ' + items.length + ' items' + (clusters.filter(c => c.chronic).length ? ', ' + clusters.filter(c => c.chronic).length + ' recurring theme(s)' : ''), html } }];"
+      },
+      "id": "60d68e79-f62d-4843-b9df-1a0624ebfa63",
+      "name": "Compile Retro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "f732f4dd-e9e9-4712-a4f6-dcaa9a1bc4cb",
+      "name": "Send Retro Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "5e2de24b-edad-4e89-9428-07afbbca0c85",
+      "name": "Monday 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 9 AM IST: open retro actions, oldest first.\nconst s = $getWorkflowStaticData('global');\ns.retro = s.retro || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst open = Object.values(s.retro).filter(x => x.kind === 'action' && x.open);\nif (!open.length) return [{ json: { send: false } }];\nopen.sort((a, b) => a.added.localeCompare(b.added));\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst age = x => Math.floor((new Date(today + 'T00:00:00Z') - new Date(x.added + 'T00:00:00Z')) / 86400000);\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#b7791f;\">Open retro actions, ' + today + '</h2>' +\n  '<ul>' + open.map(x => '<li>' + esc(x.text) + (x.owner ? ' &rarr; <b>' + esc(x.owner) + '</b>' : '') +\n    ' <span style=\"color:' + (age(x) >= 14 ? '#c5221f' : '#5f6368') + ';\">(' + age(x) + ' days old, ref ' + x.id + ')</span></li>').join('') + '</ul>' +\n  '<p style=\"color:#5f6368;font-size:12px;\">Close with POST /retro-done {id}. Anything 14+ days old is flagged red.</p></div>';\nconst old14 = open.filter(x => age(x) >= 14).length;\nreturn [{ json: { send: true, open: open.length, old14: old14,\n  subject: 'Retro actions: ' + open.length + ' open' + (old14 ? ', ' + old14 + ' aging 14d+' : ''), html } }];"
+      },
+      "id": "25f38079-110a-46a7-b415-ca082de57a9a",
+      "name": "Action Aging",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7a8008fc-2c11-4513-8008-855b4984254b",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e1c925ce-f612-46bc-a161-c3f81dde3077",
+      "name": "Any Open?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "586764d4-a04c-4dc1-8302-c0e61925af3a",
+      "name": "Send Action Nudge",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /retro-item": {
+      "main": [
+        [
+          {
+            "node": "Add Item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Item": {
+      "main": [
+        [
+          {
+            "node": "Respond Item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /retro-done": {
+      "main": [
+        [
+          {
+            "node": "Close Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Action": {
+      "main": [
+        [
+          {
+            "node": "Respond Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 6 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Compile Retro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compile Retro": {
+      "main": [
+        [
+          {
+            "node": "Send Retro Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Action Aging",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action Aging": {
+      "main": [
+        [
+          {
+            "node": "Any Open?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Open?": {
+      "main": [
+        [
+          {
+            "node": "Send Action Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -137,3 +137,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [24 Document Expiry Sentinel](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/24_Document_Expiry_Sentinel.json)
 [25 Daily Sales Snapshot](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/25_Daily_Sales_Snapshot.json)
+
+# Continuing daily additions (21 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 26 | HR Leave Tracker | POST /leave-request files leave (from/to dates, day count computed); POST /leave-action approves or rejects | Per-employee balance with 24-day default quota and over-balance warning at request time, approved leave auto-deducts balance, daily 9 AM IST board (who is out today + approvals pending 24h+), Monday 10 AM IST weekly report with 7-day out-plan by day, pending queue, lowest-first balances and all-time approval rate |
+| 27 | Sprint Retro Compiler | POST /retro-item logs went-well / improve / action items all week; Friday 6 PM IST compiles the retro | Naive token-overlap theme clustering groups similar improve items, [recurring] flag when a theme overlaps earlier sprints, open vs closed action split with refs, Monday 9 AM IST aging nudge for open actions with 14-day+ items flagged red, POST /retro-done closes actions |
+
+[26 HR Leave Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/26_HR_Leave_Tracker.json)
+[27 Sprint Retro Compiler](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/27_Sprint_Retro_Compiler.json)

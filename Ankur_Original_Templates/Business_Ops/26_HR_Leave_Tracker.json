@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: HR Leave Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leave-request",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d36ace4e-c633-4d10-b426-e8346e0d4d2b",
+      "name": "POST /leave-request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Request leave: POST /leave-request {employee, from, to, reason?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst employee = String(b.employee || '').trim().slice(0, 60);\nconst from = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.from || '') ? b.from : '';\nconst to = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.to || '') ? b.to : '';\nconst errors = [];\nif (!employee) errors.push('employee is required');\nif (!from || !to) errors.push('from and to must be YYYY-MM-DD');\nlet days = 0;\nif (from && to) {\n  if (to < from) errors.push('to must not be before from');\n  else days = Math.round((new Date(to + 'T00:00:00Z') - new Date(from + 'T00:00:00Z')) / 86400000) + 1;\n}\nif (errors.length) return [{ json: { ok: false, errors: errors } }];\nconst s = $getWorkflowStaticData('global');\ns.leave = s.leave || {}; s.leaveSeq = (s.leaveSeq || 0) + 1;\ns.employees = s.employees || {};\nif (!s.employees[employee]) s.employees[employee] = { quota: 24, taken: 0 };\nconst emp = s.employees[employee];\nconst over = emp.taken + days > emp.quota;\nconst id = 'L' + String(s.leaveSeq).padStart(3, '0');\ns.leave[id] = { id, employee, from, to, days, reason: String(b.reason || '').slice(0, 120),\n  status: 'pending', requested: new Date(Date.now() + 19800000).toISOString().slice(0, 10), decided: '', note: '' };\nif (Object.keys(s.leave).length > 400) { for (const k of Object.keys(s.leave).slice(0, 80)) delete s.leave[k]; }\nreturn [{ json: { ok: true, id, employee, days, status: 'pending',\n  balance: emp.taken + '/' + emp.quota + ' used',\n  balanceWarning: over ? 'this request (' + days + 'd) exceeds the remaining balance; approve with care' : '' } }];"
+      },
+      "id": "bf3d8181-4e76-47b8-bf4d-5a12c4943ad9",
+      "name": "Log Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "4bc70895-062d-4987-9e89-d8e7d2e4e903",
+      "name": "Respond Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leave-action",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f800785e-61a0-45fc-80ae-ddd46b255368",
+      "name": "POST /leave-action",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Approve or reject: POST /leave-action {id, decision, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.leave = s.leave || {}; s.employees = s.employees || {};\nconst req = s.leave[String(b.id || '').trim().toUpperCase()];\nif (!req) return [{ json: { ok: false, error: 'unknown leave id' } }];\nconst decision = String(b.decision || '').toLowerCase().trim();\nif (!['approve', 'reject'].includes(decision)) return [{ json: { ok: false, error: 'decision must be approve or reject' } }];\nif (req.status !== 'pending') return [{ json: { ok: false, error: 'already ' + req.status } }];\nconst emp = s.employees[req.employee] || { quota: 24, taken: 0 };\nif (decision === 'approve') { emp.taken += req.days; req.status = 'approved'; }\nelse req.status = 'rejected';\nreq.decided = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nreq.note = String(b.note || '').slice(0, 120);\ns.employees[req.employee] = emp;\nreturn [{ json: { ok: true, id: req.id, employee: req.employee, status: req.status, days: req.days,\n  balance: emp.taken + '/' + emp.quota } }];"
+      },
+      "id": "989e0a91-8b9c-4224-992f-73c9d7a893de",
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "14ac6e28-77eb-4eb6-a80c-a97d6eff32a1",
+      "name": "Respond Decision",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "e4122958-f994-4a9f-baef-b6fc2c4c9396",
+      "name": "Daily 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9 AM IST: who is out today, plus pending approvals older than 24 h.\nconst s = $getWorkflowStaticData('global');\ns.leave = s.leave || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst yesterday = new Date(Date.now() + 19800000 - 86400000).toISOString().slice(0, 10);\nconst out = [], stale = [];\nfor (const r of Object.values(s.leave)) {\n  if (r.status === 'approved' && r.from <= today && r.to >= today) out.push(r);\n  if (r.status === 'pending' && r.requested <= yesterday) stale.push(r);\n}\nif (!out.length && !stale.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Leave board, ' + today + '</h2>';\nif (out.length) html += '<h3 style=\"color:#188038;\">Out today (' + out.length + ')</h3>' +\n  out.map(r => '<p style=\"margin:6px 0;\"><b>' + esc(r.employee) + '</b> &ndash; ' + r.from + ' to ' + r.to + ' (' + r.days + 'd)' +\n    (r.reason ? ' <span style=\"color:#5f6368;\">(' + esc(r.reason) + ')</span>' : '') + '</p>').join('');\nif (stale.length) html += '<h3 style=\"color:#b7791f;\">Pending for 24h+ (' + stale.length + ')</h3>' +\n  stale.map(r => '<p style=\"margin:6px 0;\">' + esc(r.employee) + ' &ndash; ' + r.from + ' to ' + r.to + ' (' + r.days + 'd), requested ' + r.requested +\n    ', ref ' + r.id + '. Decide with POST /leave-action {id, decision}.</p>').join('');\nhtml += '</div>';\nreturn [{ json: { send: true, out: out.length, stale: stale.length,\n  subject: 'Leave board: ' + out.length + ' out today' + (stale.length ? ', ' + stale.length + ' approval' + (stale.length === 1 ? '' : 's') + ' waiting' : ''), html } }];"
+      },
+      "id": "b1c997cc-5098-44d2-bb99-02063804fdef",
+      "name": "Leave Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0e00238b-a147-4541-a4d9-30e85bee05ea",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6ce8b61c-1265-447e-ba4d-908224161d03",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "431e72db-9852-46ac-acaa-57a3cd79e0dc",
+      "name": "Send Leave Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "19dfc496-b1f3-4671-9086-371191efb9b3",
+      "name": "Monday 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 10 AM IST: weekly leave report: out-plan by day, pending queue, balances, approval rate.\nconst s = $getWorkflowStaticData('global');\ns.leave = s.leave || {}; s.employees = s.employees || {};\nconst today = new Date(Date.now() + 19800000);\nconst t0 = today.toISOString().slice(0, 10);\nconst approved = Object.values(s.leave).filter(r => r.status === 'approved');\nconst byDay = {};\nfor (let i = 0; i < 7; i++) {\n  const d = new Date(today.getTime() + i * 86400000).toISOString().slice(0, 10);\n  const who = approved.filter(r => r.from <= d && r.to >= d).map(r => r.employee);\n  if (who.length) byDay[d] = who;\n}\nconst pending = Object.values(s.leave).filter(r => r.status === 'pending');\nconst decided = Object.values(s.leave).filter(r => r.status !== 'pending');\nconst rate = decided.length ? Math.round(decided.filter(r => r.status === 'approved').length / decided.length * 100) : null;\nconst balances = Object.entries(s.employees).map(e => ({ name: e[0], left: e[1].quota - e[1].taken, used: e[1].taken, quota: e[1].quota })).sort((a, b) => a.left - b.left);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly leave report, ' + t0 + '</h2>';\nif (Object.keys(byDay).length) {\n  html += '<h3 style=\"color:#1a73e8;\">Out-plan for the next 7 days</h3><table cellpadding=\"5\" style=\"border-collapse:collapse;width:100%;\">' +\n    '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Day</th><th align=\"left\">Who is out</th></tr>' +\n    Object.entries(byDay).map(d => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + d[0] + '</td><td>' + d[1].map(esc).join(', ') + '</td></tr>').join('') + '</table>';\n} else html += '<p style=\"color:#5f6368;\">Nobody approved to be out in the next 7 days.</p>';\nif (pending.length) html += '<h3 style=\"color:#b7791f;\">Pending approvals (' + pending.length + ')</h3><ul>' +\n  pending.sort((a, b) => a.requested.localeCompare(b.requested)).map(r => '<li>' + esc(r.employee) + ' &ndash; ' + r.from + ' to ' + r.to +\n    ' (' + r.days + 'd), requested ' + r.requested + ', ref ' + r.id + '</li>').join('') + '</ul>';\nif (balances.length) {\n  html += '<h3 style=\"color:#1a73e8;\">Leave balances (lowest first)</h3><table cellpadding=\"5\" style=\"border-collapse:collapse;width:100%;\">' +\n    '<tr style=\"background:#f1f3f4;\"><th align=\"left\">Employee</th><th align=\"right\">Used</th><th align=\"right\">Left</th></tr>' +\n    balances.map(e => '<tr style=\"border-bottom:1px solid #e0e0e0;\"><td>' + esc(e.name) +\n      (e.left <= 3 ? ' <b style=\"color:#c5221f;\">&#9888; low</b>' : '') + '</td><td align=\"right\">' + e.used + '</td><td align=\"right\">' + e.left + '</td></tr>').join('') + '</table>';\n}\nhtml += '<p style=\"color:#5f6368;\">All-time approval rate: ' + (rate === null ? 'no decisions yet' : rate + '%') + '. Default quota is 24 days/year per employee; edit it in the workflow state.</p></div>';\nreturn [{ json: { send: true, pending: pending.length, outDays: Object.keys(byDay).length,\n  subject: 'Weekly leave report: ' + pending.length + ' pending, ' + Object.keys(byDay).length + ' days with cover needed', html } }];"
+      },
+      "id": "9eea2cf8-3cb1-449e-bebe-db774d6bf8d3",
+      "name": "Weekly Leave Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "9c0ffb81-ce04-4605-a63a-97522f5315c4",
+      "name": "Send Weekly Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /leave-request": {
+      "main": [
+        [
+          {
+            "node": "Log Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Request": {
+      "main": [
+        [
+          {
+            "node": "Respond Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /leave-action": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Respond Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Leave Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leave Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Leave Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Leave Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Leave Report": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
