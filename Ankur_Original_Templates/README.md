@@ -147,3 +147,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [26 HR Leave Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/26_HR_Leave_Tracker.json)
 [27 Sprint Retro Compiler](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/27_Sprint_Retro_Compiler.json)
+
+# Continuing daily additions (22 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 28 | Content Calendar + Publish Streak | POST /content-add parks content ideas with a channel and publish date; POST /content-state moves them planned/drafted/published/dropped | Publish streak counter (consecutive days with a publish, today never breaks it), daily 8:30 AM IST digest of today's plan + red-flagged overdue items, Monday 9 AM IST weekly review with published-vs-last-week delta, pipeline by status and channel, and empty-day gap detection across the next 14 days |
+| 29 | E-comm Order Tracker | POST /order-add logs orders; POST /order-ship, /order-delivered and /order-return move them through the lifecycle | Strict status machine (paid, shipped, delivered, returned) with fail-closed transitions, daily 10 AM IST fulfillment sweep (paid 48h+ unshipped, shipped 5d+ without delivery mark, tracking gaps), Monday 11 AM IST review with revenue, AOV, return rate with 10% red flag, median paid-to-shipped SLA, status breakdown and top customers |
+
+[28 Content Calendar + Publish Streak](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Social_Media/28_Content_Calendar_Streak.json)
+[29 E-comm Order Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/29_Ecomm_Order_Tracker.json)

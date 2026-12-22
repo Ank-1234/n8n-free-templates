@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Content Calendar + Publish Streak",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "content-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "75b3d25a-69e3-4a8c-bd8d-456213ebe5f5",
+      "name": "POST /content-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add a content idea: POST /content-add {title, channel, planned, brief?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst title = String(b.title || '').trim().slice(0, 120);\nconst channel = String(b.channel || '').toLowerCase().trim().slice(0, 30);\nconst planned = /^\\d{4}-\\d{2}-\\d{2}$/.test(b.planned || '') ? b.planned : '';\nconst errors = [];\nif (!title) errors.push('title is required');\nif (!channel) errors.push('channel is required (twitter, linkedin, blog, youtube...)');\nif (!planned) errors.push('planned must be YYYY-MM-DD');\nif (errors.length) return [{ json: { ok: false, errors: errors } }];\nconst s = $getWorkflowStaticData('global');\ns.content = s.content || {}; s.contSeq = (s.contSeq || 0) + 1;\nconst id = 'C' + String(s.contSeq).padStart(3, '0');\ns.content[id] = { id, title, channel, planned, brief: String(b.brief || '').slice(0, 200),\n  status: 'planned', added: new Date(Date.now() + 19800000).toISOString().slice(0, 10), publishedOn: '' };\nif (Object.keys(s.content).length > 400) { for (const k of Object.keys(s.content).slice(0, 80)) delete s.content[k]; }\nreturn [{ json: { ok: true, id, title, channel, planned } }];"
+      },
+      "id": "e3064d83-0580-47aa-8cec-1082625c9c82",
+      "name": "Add Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "adc917ff-154d-4d31-9ee2-1290b8a28af8",
+      "name": "Respond Content",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "content-state",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "32d90e1a-b1d3-4b33-9dd9-dc39e7e0ed59",
+      "name": "POST /content-state",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move a content item: POST /content-state {id, status}\nconst STATUSES = ['planned', 'drafted', 'published', 'dropped'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.content = s.content || {};\nconst it = s.content[String(b.id || '').trim().toUpperCase()];\nif (!it) return [{ json: { ok: false, error: 'unknown content id' } }];\nconst status = String(b.status || '').toLowerCase().trim();\nif (!STATUSES.includes(status)) return [{ json: { ok: false, error: 'status must be one of: ' + STATUSES.join(', ') } }];\nit.status = status;\nif (status === 'published') it.publishedOn = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nif (status === 'dropped') it.droppedOn = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nreturn [{ json: { ok: true, id: it.id, title: it.title, status: status, publishedOn: it.publishedOn } }];"
+      },
+      "id": "a672d873-d4b0-4044-a435-0391bdd60f57",
+      "name": "Move Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "cb8e2af0-c0c5-4ddb-a1ad-ee94587ac1d1",
+      "name": "Respond Status",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "5372ae58-2a80-454e-9418-0625d8ebfefa",
+      "name": "Daily 8:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 8:30 AM IST: today's publish plan, overdue items, publish streak.\nconst s = $getWorkflowStaticData('global');\ns.content = s.content || {};\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nconst due = [], overdue = [];\nfor (const it of Object.values(s.content)) {\n  if (it.status === 'dropped' || it.status === 'published') continue;\n  if (it.planned === today) due.push(it);\n  else if (it.planned < today) overdue.push(it);\n}\nlet streak = 0;\nfor (let i = 0; i <= 30; i++) {\n  const d = new Date(Date.now() + 19800000 - i * 86400000).toISOString().slice(0, 10);\n  const pub = Object.values(s.content).some(x => x.publishedOn === d);\n  if (pub) streak++;\n  else if (i > 0) break;\n}\nif (!due.length && !overdue.length) return [{ json: { send: false } }];\ndue.sort((a, b) => a.channel.localeCompare(b.channel));\noverdue.sort((a, b) => a.planned.localeCompare(b.planned));\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Content calendar, ' + today + '</h2>' +\n  '<p style=\"color:#5f6368;\">Publish streak: <b>' + streak + ' day' + (streak === 1 ? '' : 's') + '</b>' + (streak >= 3 ? ' &#128293;' : '') + '</p>';\nif (due.length) html += '<h3 style=\"color:#188038;\">Planned for today (' + due.length + ')</h3>' +\n  due.map(it => '<p style=\"margin:6px 0;\"><b>' + esc(it.title) + '</b> <span style=\"color:#5f6368;\">[' + esc(it.channel) + ', ' + it.status + ']</span>' +\n    (it.brief ? '<br><span style=\"color:#5f6368;font-size:13px;\">' + esc(it.brief) + '</span>' : '') + ' ref ' + it.id + '</p>').join('');\nif (overdue.length) html += '<h3 style=\"color:#c5221f;\">Overdue (' + overdue.length + ')</h3>' +\n  overdue.map(it => '<p style=\"margin:6px 0;\"><b>' + esc(it.title) + '</b> <span style=\"color:#5f6368;\">[' + esc(it.channel) + ']</span> was planned for ' +\n    it.planned + ', still ' + it.status + '. Ref ' + it.id + '. Reschedule with POST /content-add or move with POST /content-state.</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Log: POST /content-add {title, channel, planned}. Move: POST /content-state {id, status}.</p></div>';\nreturn [{ json: { send: true, due: due.length, overdue: overdue.length, streak: streak,\n  subject: 'Content: ' + due.length + ' today' + (overdue.length ? ', ' + overdue.length + ' overdue' : '') + ' (streak ' + streak + 'd)', html } }];"
+      },
+      "id": "926f8d21-f77e-49ec-a3f4-95393580aac6",
+      "name": "Calendar Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b2aebfc5-3a1d-4214-a690-c95b2fe51d31",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "289d37cb-5e9a-4746-85bc-2f1ad5467c15",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "3b15121f-589c-45af-834f-ff49c7782f40",
+      "name": "Send Content Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "8798811a-743d-4fa6-9809-df1140651da9",
+      "name": "Monday 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 9 AM IST: weekly content pipeline report.\nconst s = $getWorkflowStaticData('global');\ns.content = s.content || {};\nconst today = new Date(Date.now() + 19800000);\nconst t0 = today.toISOString().slice(0, 10);\nconst weekAgo = new Date(today.getTime() - 7 * 86400000).toISOString().slice(0, 10);\nconst pubWeek = Object.values(s.content).filter(x => x.publishedOn >= weekAgo && x.publishedOn < t0);\nconst pubPrior = Object.values(s.content).filter(x => x.publishedOn >= new Date(today.getTime() - 14 * 86400000).toISOString().slice(0, 10) && x.publishedOn < weekAgo);\nconst byStatus = {}, byChannel = {};\nfor (const it of Object.values(s.content)) {\n  byStatus[it.status] = (byStatus[it.status] || 0) + 1;\n  byChannel[it.channel] = (byChannel[it.channel] || 0) + 1;\n}\nconst gaps = [];\nfor (let i = 1; i <= 14; i++) {\n  const d = new Date(today.getTime() + i * 86400000).toISOString().slice(0, 10);\n  const n = Object.values(s.content).some(x => x.status !== 'dropped' && x.status !== 'published' && x.planned === d);\n  if (!n) gaps.push(d);\n}\nlet streak = 0;\nfor (let i = 0; i <= 30; i++) {\n  const d = new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10);\n  const pub = Object.values(s.content).some(x => x.publishedOn === d);\n  if (pub) streak++;\n  else if (i > 0) break;\n}\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly content review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">Published this week: <b>' + pubWeek.length + '</b>' +\n  (pubPrior.length ? ' vs ' + pubPrior.length + ' last week (' + (pubWeek.length >= pubPrior.length ? '+' : '') + (pubWeek.length - pubPrior.length) + ')' : '') +\n  ' &middot; publish streak: <b>' + streak + ' day' + (streak === 1 ? '' : 's') + '</b></p>';\nif (pubWeek.length) html += '<h3 style=\"color:#188038;\">Published this week</h3><ul>' +\n  pubWeek.sort((a, b) => a.publishedOn.localeCompare(b.publishedOn)).map(x => '<li>' + x.publishedOn + ' &ndash; ' + esc(x.title) + ' [' + esc(x.channel) + ']</li>').join('') + '</ul>';\nhtml += '<h3 style=\"color:#1a73e8;\">Pipeline by status</h3><p>' +\n  Object.entries(byStatus).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>' +\n  '<h3 style=\"color:#b7791f;\">By channel</h3><p>' +\n  Object.entries(byChannel).sort((a, b) => b[1] - a[1]).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>';\nif (gaps.length) html += '<p style=\"color:#b7791f;\"><b>' + gaps.length + ' empty day' + (gaps.length === 1 ? '' : 's') + '</b> in the next 14 days (' + gaps[0] + (gaps.length > 1 ? ' and ' + (gaps.length - 1) + ' more' : '') + '). Worth filling.</p>';\nif (!Object.keys(s.content).length) html += '<p style=\"color:#5f6368;\">Nothing tracked yet. POST /content-add {title, channel, planned}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, published: pubWeek.length, streak: streak, gaps: gaps.length,\n  subject: 'Weekly content review: ' + pubWeek.length + ' published, streak ' + streak + 'd, ' + gaps.length + ' gap day(s)', html } }];"
+      },
+      "id": "9a8314fc-3b7d-4ffe-91f8-f70fc5d4dbe0",
+      "name": "Weekly Content Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "18cdfd6c-deb9-4326-a8a7-0f215ac7cbfd",
+      "name": "Send Weekly Content",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /content-add": {
+      "main": [
+        [
+          {
+            "node": "Add Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Content": {
+      "main": [
+        [
+          {
+            "node": "Respond Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /content-state": {
+      "main": [
+        [
+          {
+            "node": "Move Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Status": {
+      "main": [
+        [
+          {
+            "node": "Respond Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Calendar Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calendar Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Content Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Content Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Content Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

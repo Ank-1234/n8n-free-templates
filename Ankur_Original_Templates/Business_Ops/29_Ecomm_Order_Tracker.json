@@ -1,0 +1,442 @@
+{
+  "name": "Ankur Original: E-comm Order Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "48d721fe-1036-4251-a0a6-d8f145e45ab7",
+      "name": "POST /order-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log an order: POST /order-add {customer, amount, items?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst customer = String(b.customer || '').trim().slice(0, 60);\nconst amount = Number(b.amount);\nif (!customer || !(amount > 0)) return [{ json: { ok: false, error: 'send {\"customer\": \"Ravi\", \"amount\": 1299, \"items\": \"optional\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.orders = s.orders || {}; s.ordSeq = (s.ordSeq || 0) + 1;\nconst id = 'O' + String(s.ordSeq).padStart(4, '0');\nconst now = new Date(Date.now() + 19800000);\ns.orders[id] = { id, customer, amount: Math.round(amount * 100) / 100, items: String(b.items || '').slice(0, 120),\n  placed: now.toISOString(), placedDate: now.toISOString().slice(0, 10), status: 'paid',\n  tracking: '', shipped: '', delivered: '', returned: '', returnReason: '' };\nif (Object.keys(s.orders).length > 500) { for (const k of Object.keys(s.orders).slice(0, 100)) delete s.orders[k]; }\nreturn [{ json: { ok: true, id, customer, amount: s.orders[id].amount, status: 'paid' } }];"
+      },
+      "id": "a5ba9ab1-7535-4b6c-af08-9c0fdbcf36fd",
+      "name": "Log Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "2b205b65-00a4-44b7-966c-7cfa0ebfa99e",
+      "name": "Respond Order",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-ship",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6c663239-525a-4cb9-ad1d-9e2403e85f63",
+      "name": "POST /order-ship",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark shipped: POST /order-ship {id, tracking?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.orders = s.orders || {};\nconst o = s.orders[String(b.id || '').trim().toUpperCase()];\nif (!o) return [{ json: { ok: false, error: 'unknown order id' } }];\nif (o.status !== 'paid') return [{ json: { ok: false, error: 'order is ' + o.status + '; only paid orders ship' } }];\no.status = 'shipped';\no.shipped = new Date(Date.now() + 19800000).toISOString();\no.tracking = String(b.tracking || '').slice(0, 40);\nreturn [{ json: { ok: true, id: o.id, customer: o.customer, status: 'shipped', tracking: o.tracking } }];"
+      },
+      "id": "61ccba09-e998-4c1c-a80a-337f49272f9f",
+      "name": "Mark Shipped",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "5e9aaf17-e753-48dc-9c38-19c7fc4bb9b0",
+      "name": "Respond Shipped",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-delivered",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "12eeb886-fdd5-4e45-8b10-d6d88c23c744",
+      "name": "POST /order-delivered",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-return",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "caa76246-988a-4453-82e5-1b4d2101fb78",
+      "name": "POST /order-return",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark delivered or returned: POST /order-delivered {id} | POST /order-return {id, reason?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst kind = String($input.first().json.kind || '').toLowerCase();\nconst s = $getWorkflowStaticData('global');\ns.orders = s.orders || {};\nconst o = s.orders[String(b.id || '').trim().toUpperCase()];\nif (!o) return [{ json: { ok: false, error: 'unknown order id' } }];\nconst now = new Date(Date.now() + 19800000).toISOString();\nif (kind === 'delivered') {\n  if (o.status !== 'shipped') return [{ json: { ok: false, error: 'order is ' + o.status + '; only shipped orders can deliver' } }];\n  o.status = 'delivered'; o.delivered = now;\n  return [{ json: { ok: true, id: o.id, customer: o.customer, status: 'delivered' } }];\n}\nif (o.status === 'returned') return [{ json: { ok: false, error: 'already returned' } }];\nif (!['paid', 'shipped', 'delivered'].includes(o.status)) return [{ json: { ok: false, error: 'order is ' + o.status } }];\no.status = 'returned'; o.returned = now; o.returnReason = String(b.reason || '').slice(0, 120);\nreturn [{ json: { ok: true, id: o.id, customer: o.customer, status: 'returned', reason: o.returnReason } }];"
+      },
+      "id": "641927ba-834e-405f-983b-f3cd0c30ca86",
+      "name": "Close Out",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "30b6d47c-6472-4be5-bb61-add65a9792cb",
+      "name": "Respond Closed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "2b442ca0-74b8-41b9-b044-2c1c7222f5d6",
+      "name": "Daily 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 10 AM IST: fulfillment sweep (unshipped 48h+, shipped-stuck 5d+).\nconst s = $getWorkflowStaticData('global');\ns.orders = s.orders || {};\nconst now = new Date(Date.now() + 19800000);\nconst twoAgo = new Date(now.getTime() - 2 * 86400000).toISOString().slice(0, 10);\nconst fiveAgo = new Date(now.getTime() - 5 * 86400000).toISOString().slice(0, 10);\nconst notShipped = [], stuck = [];\nfor (const o of Object.values(s.orders)) {\n  if (o.status === 'paid' && o.placedDate <= twoAgo) notShipped.push(o);\n  if (o.status === 'shipped' && o.shipped.slice(0, 10) <= fiveAgo) stuck.push(o);\n}\nif (!notShipped.length && !stuck.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Fulfillment sweep, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (notShipped.length) html += '<h3 style=\"color:#c5221f;\">Paid 48h+ but not shipped (' + notShipped.length + ')</h3>' +\n  notShipped.sort((a, b) => a.placedDate.localeCompare(b.placedDate)).map(o => '<p style=\"margin:6px 0;\">' + esc(o.customer) + ' &ndash; \\u20B9' +\n    Number(o.amount).toLocaleString('en-IN') + ', placed ' + o.placedDate + ', ref ' + o.id + (o.items ? ' (' + esc(o.items) + ')' : '') + '</p>').join('');\nif (stuck.length) html += '<h3 style=\"color:#b7791f;\">Shipped 5+ days ago, no delivery mark (' + stuck.length + ')</h3>' +\n  stuck.sort((a, b) => a.shipped.localeCompare(b.shipped)).map(o => '<p style=\"margin:6px 0;\">' + esc(o.customer) + ' &ndash; ref ' + o.id +\n    (o.tracking ? ', tracking ' + esc(o.tracking) : ', no tracking on file') + ', shipped ' + o.shipped.slice(0, 10) + '</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">POST /order-ship {id, tracking} &middot; POST /order-delivered {id}.</p></div>';\nreturn [{ json: { send: true, notShipped: notShipped.length, stuck: stuck.length,\n  subject: 'Fulfillment: ' + notShipped.length + ' unshipped 48h+, ' + stuck.length + ' in transit 5d+', html } }];"
+      },
+      "id": "cab19d3f-b32a-40dc-abe2-5fe4abf8cf8e",
+      "name": "Fulfillment Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "dd81a518-1a9f-4964-903d-d001d7686f76",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a117a55a-6e95-4614-b68a-eb4f073f0516",
+      "name": "Problems?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "f8729aa8-1cae-45a9-a0a0-9e6df24b8969",
+      "name": "Send Sweep Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        1260
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 5 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "53476bd2-d67f-4050-a248-0384a2675d18",
+      "name": "Monday 11 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 11 AM IST: weekly order review with SLA and return rate.\nconst s = $getWorkflowStaticData('global');\ns.orders = s.orders || {};\nconst today = new Date(Date.now() + 19800000);\nconst t0 = today.toISOString().slice(0, 10);\nconst weekAgo = new Date(today.getTime() - 7 * 86400000).toISOString().slice(0, 10);\nconst week = Object.values(s.orders).filter(o => o.placedDate >= weekAgo && o.placedDate < t0);\nconst revenue = week.reduce((t, o) => t + o.amount, 0);\nconst aov = week.length ? Math.round(revenue / week.length) : 0;\nconst weekReturns = week.filter(o => o.status === 'returned');\nconst returnRate = week.length ? Math.round(weekReturns.length / week.length * 100) : null;\nconst byStatus = {};\nfor (const o of week) byStatus[o.status] = (byStatus[o.status] || 0) + 1;\nconst shipHours = week.filter(o => o.shipped).map(o => (new Date(o.shipped) - new Date(o.placed)) / 3600000).sort((a, b) => a - b);\nconst median = shipHours.length ? (shipHours.length % 2 ? shipHours[(shipHours.length - 1) / 2] : (shipHours[shipHours.length / 2 - 1] + shipHours[shipHours.length / 2]) / 2) : null;\nconst byCustomer = {};\nfor (const o of week) byCustomer[o.customer] = (byCustomer[o.customer] || 0) + o.amount;\nconst top = Object.entries(byCustomer).sort((a, b) => b[1] - a[1]).slice(0, 5);\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly order review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + week.length + ' orders &middot; revenue <b>' + money(revenue) + '</b> &middot; AOV <b>' + money(aov) + '</b>' +\n  (returnRate === null ? '' : ' &middot; return rate <b style=\"color:' + (returnRate > 10 ? '#c5221f' : '#188038') + ';\">' + returnRate + '%</b> (' + weekReturns.length + '/' + week.length + ')') + '</p>';\nif (median !== null) html += '<p style=\"color:#5f6368;\">Median time from paid to shipped: <b>' + Math.round(median) + ' h</b> across ' + shipHours.length + ' shipped order' + (shipHours.length === 1 ? '' : 's') + '.</p>';\nif (Object.keys(byStatus).length) html += '<h3 style=\"color:#1a73e8;\">Status breakdown</h3><p>' +\n  Object.entries(byStatus).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>';\nif (top.length) html += '<h3 style=\"color:#188038;\">Top customers this week</h3><ul>' +\n  top.map(e => '<li>' + esc(e[0]) + ' &ndash; ' + money(e[1]) + '</li>').join('') + '</ul>';\nif (weekReturns.length) html += '<h3 style=\"color:#c5221f;\">Returns this week (' + weekReturns.length + ')</h3><ul>' +\n  weekReturns.map(o => '<li>ref ' + o.id + ' &ndash; ' + esc(o.customer) + ', ' + money(o.amount) + (o.returnReason ? ' (' + esc(o.returnReason) + ')' : '') + '</li>').join('') + '</ul>';\nif (!week.length) html += '<p style=\"color:#5f6368;\">No orders logged in the last 7 days. POST /order-add {customer, amount}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, orders: week.length, revenue: revenue, returnRate: returnRate,\n  subject: 'Weekly order review: ' + week.length + ' orders, ' + money(revenue) + (returnRate !== null ? ', ' + returnRate + '% returns' : ''), html } }];"
+      },
+      "id": "92e801e1-1ac6-4bb0-b332-27fb194a462f",
+      "name": "Weekly Order Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1500
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "47d75945-11e1-4817-83c7-551ca779fd3d",
+      "name": "Send Weekly Orders",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1500
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /order-add": {
+      "main": [
+        [
+          {
+            "node": "Log Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Order": {
+      "main": [
+        [
+          {
+            "node": "Respond Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /order-ship": {
+      "main": [
+        [
+          {
+            "node": "Mark Shipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Shipped": {
+      "main": [
+        [
+          {
+            "node": "Respond Shipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /order-delivered": {
+      "main": [
+        [
+          {
+            "node": "Close Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /order-return": {
+      "main": [
+        [
+          {
+            "node": "Close Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Out": {
+      "main": [
+        [
+          {
+            "node": "Respond Closed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Fulfillment Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fulfillment Sweep": {
+      "main": [
+        [
+          {
+            "node": "Problems?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Problems?": {
+      "main": [
+        [
+          {
+            "node": "Send Sweep Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 11 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Order Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Order Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
