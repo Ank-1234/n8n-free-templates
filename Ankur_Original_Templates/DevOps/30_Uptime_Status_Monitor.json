@@ -1,0 +1,329 @@
+{
+  "name": "Ankur Original: Uptime Status Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "service-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "8cc02e48-b4aa-41eb-9dbd-24e5c73c39b9",
+      "name": "POST /service-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Register a service to monitor: POST /service-add {name, url}\nconst b = $input.first().json.body || $input.first().json || {};\nconst name = String(b.name || '').trim().slice(0, 60);\nconst url = String(b.url || '').trim();\nconst errors = [];\nif (!name) errors.push('name is required');\nif (!/^https?:\\/\\//.test(url)) errors.push('url must start with http:// or https://');\nif (errors.length) return [{ json: { ok: false, errors: errors } }];\nconst s = $getWorkflowStaticData('global');\ns.services = s.services || {};\nconst dupe = Object.values(s.services).find(x => x.url === url);\nif (dupe) return [{ json: { ok: false, error: 'already monitored as ' + dupe.id } }];\ns.svcSeq = (s.svcSeq || 0) + 1;\nconst id = 'S' + String(s.svcSeq).padStart(3, '0');\ns.services[id] = { id, name, url, mode: 'active', lastDown: false, downSince: '', hist: [] };\nreturn [{ json: { ok: true, id, name, url, note: 'checked daily 7:15 AM IST; POST /service-mode {id, mode: active|maintenance|paused}' } }];"
+      },
+      "id": "b4dac546-099f-4069-bceb-0fe7086bfbe7",
+      "name": "Add Service",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "dd1be74e-4621-44a1-8c95-34394617350f",
+      "name": "Respond Add",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "service-mode",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e16d645c-825e-4312-9e33-7b79da32906b",
+      "name": "POST /service-mode",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Set monitoring mode: POST /service-mode {id, mode: active|maintenance|paused}\nconst MODES = ['active', 'maintenance', 'paused'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.services = s.services || {};\nconst svc = s.services[String(b.id || '').trim().toUpperCase()];\nif (!svc) return [{ json: { ok: false, error: 'unknown service id' } }];\nconst mode = String(b.mode || '').toLowerCase().trim();\nif (!MODES.includes(mode)) return [{ json: { ok: false, error: 'mode must be one of: ' + MODES.join(', ') } }];\nsvc.mode = mode;\nif (mode !== 'active') { svc.lastDown = false; svc.downSince = ''; }\nreturn [{ json: { ok: true, id: svc.id, name: svc.name, mode } }];"
+      },
+      "id": "83e504d4-1362-4390-995a-9905981fc77f",
+      "name": "Set Mode",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "deafe099-5ecb-4cca-82ab-ff00e705ebf0",
+      "name": "Respond Mode",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 1 * * *"
+            }
+          ]
+        }
+      },
+      "id": "6376b0ae-87ad-4cfd-b516-5c4d1c13d2a8",
+      "name": "Daily 7:15 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Emit one check per monitored service (order saved for the judge node)\nconst s = $getWorkflowStaticData('global');\ns.services = s.services || {};\ns.checkOrder = [];\nconst out = [];\nfor (const svc of Object.values(s.services)) {\n  if (svc.mode === 'paused') continue;\n  s.checkOrder.push(svc.id);\n  out.push({ json: { id: svc.id, name: svc.name, url: svc.url, mode: svc.mode } });\n}\nif (!out.length) return [{ json: { note: 'no services registered yet' } }];\nreturn out;"
+      },
+      "id": "379ea299-1387-42c4-85e9-bdbedc2f6a15",
+      "name": "Build Checks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          },
+          "timeout": 10000
+        },
+        "retryOnFail": false,
+        "maxTries": 1,
+        "onError": "continueRegularOutput"
+      },
+      "id": "f7296d59-58ff-45c0-b9fa-154618f40efb",
+      "name": "Check URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Judge checks in order: outage start/ongoing, recovery, flapping, uptime estimate\nconst s = $getWorkflowStaticData('global');\ns.services = s.services || {};\nconst order = s.checkOrder || [];\nconst items = $input.all();\nconst outages = [], recovers = [], degraded = [];\nfor (let i = 0; i < order.length; i++) {\n  const svc = s.services[order[i]];\n  if (!svc) continue;\n  const j = (items[i] && items[i].json) || {};\n  const sc = typeof j.statusCode === 'number' ? j.statusCode : 0;\n  const down = !sc || sc >= 500;\n  const nowIso = new Date(Date.now() + 19800000).toISOString();\n  const hist = svc.hist || (svc.hist = []);\n  const wasDown = !!svc.lastDown;\n  if (!hist.length || hist[hist.length - 1].down !== down) hist.push({ at: nowIso, down: down });\n  if (hist.length > 60) hist.splice(0, hist.length - 60);\n  const flips = hist.reduce((n, x, k) => (k && x.down !== hist[k - 1].down ? n + 1 : n), 0);\n  const upPct = hist.length ? Math.round(hist.filter(x => !x.down).length / hist.length * 100) : 100;\n  svc.lastDown = down;\n  if (down) svc.downSince = svc.downSince || nowIso; else svc.downSince = '';\n  if (svc.mode === 'maintenance') continue;\n  let event = '';\n  if (down && !wasDown) event = 'outage';\n  else if (!down && wasDown) event = 'recovered';\n  else if (down) event = 'still_down';\n  if (event === 'recovered') recovers.push({ id: svc.id, name: svc.name, sc: sc, upPct: upPct });\n  else if (event) outages.push({ id: svc.id, name: svc.name, sc: sc, event: event, downSince: svc.downSince, upPct: upPct, flapping: flips >= 4 });\n  if (!down && sc >= 400) degraded.push({ id: svc.id, name: svc.name, sc: sc });\n}\nif (!outages.length && !recovers.length) return [{ json: { send: false, note: 'all monitored services up' } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Uptime check, ' + today + '</h2>';\nif (outages.length) html += '<h3 style=\"color:#c5221f;\">Down or failing (' + outages.length + ')</h3>' + outages.map(o =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(o.name) + '</b> ' + (o.event === 'still_down' ? 'STILL DOWN since ' + o.downSince.slice(0, 16).replace('T', ' ') + ' IST' : 'DOWN right now') +\n  ' (HTTP ' + (o.sc || 'no response') + ')' + (o.flapping ? ' <span style=\"color:#b7791f;\">flapping: state flipped 4+ times across last checks</span>' : '') +\n  ' &middot; ' + o.upPct + '% of last checks up, ref ' + o.id + '</p>').join('');\nif (recovers.length) html += '<h3 style=\"color:#188038;\">Recovered (' + recovers.length + ')</h3>' + recovers.map(o =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(o.name) + '</b> is up again (HTTP ' + o.sc + '), ref ' + o.id + '</p>').join('');\nif (degraded.length) html += '<p style=\"color:#b7791f;\">Also answering 4xx (client or auth error): ' + degraded.map(d => esc(d.name) + ' (' + d.sc + ')').join(', ') + '</p>';\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Add: POST /service-add {name, url}. Maintenance window: POST /service-mode {id, mode}.</p></div>';\nreturn [{ json: { send: true, outages: outages.length, recovered: recovers.length,\n  subject: 'Uptime: ' + outages.length + ' down, ' + recovers.length + ' recovered (' + today + ')', html } }];"
+      },
+      "id": "6dcb145b-1d72-4168-b8b7-0d444421f124",
+      "name": "Judge Checks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7afaa535-3d17-4e52-a2f4-7a1893fc8d48",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4f5fe807-c485-4ad7-b7d5-97bf311e6f5e",
+      "name": "Any Alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "6794c68f-76e5-4d7d-a815-10d88725d01f",
+      "name": "Send Uptime Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /service-add": {
+      "main": [
+        [
+          {
+            "node": "Add Service",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Service": {
+      "main": [
+        [
+          {
+            "node": "Respond Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /service-mode": {
+      "main": [
+        [
+          {
+            "node": "Set Mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Mode": {
+      "main": [
+        [
+          {
+            "node": "Respond Mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 7:15 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Build Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Checks": {
+      "main": [
+        [
+          {
+            "node": "Check URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check URL": {
+      "main": [
+        [
+          {
+            "node": "Judge Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Judge Checks": {
+      "main": [
+        [
+          {
+            "node": "Any Alerts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Alerts?": {
+      "main": [
+        [
+          {
+            "node": "Send Uptime Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

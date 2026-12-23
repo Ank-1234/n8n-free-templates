@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Feedback Loop Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "feedback-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "809956ae-3aca-44d1-bd5b-417f4cc2a94b",
+      "name": "POST /feedback-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log feedback: POST /feedback-add {from, channel, text, rating?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst from = String(b.from || '').trim().slice(0, 60);\nconst text = String(b.text || '').trim().slice(0, 500);\nif (!text) return [{ json: { ok: false, error: 'text is required' } }];\nconst s = $getWorkflowStaticData('global');\ns.fb = s.fb || {}; s.fbSeq = (s.fbSeq || 0) + 1;\nconst id = 'F' + String(s.fbSeq).padStart(4, '0');\nconst NEG = ['slow', 'bug', 'broken', 'crash', 'error', 'fail', 'refund', 'cancel', 'angry', 'worst', 'terrible', 'hate', 'disappoint', 'charge', 'overcharge', 'fraud', 'delay', 'late', 'useless', 'confusing', 'lost', 'stuck', 'missing', 'wrong'];\nconst POS = ['great', 'love', 'awesome', 'excellent', 'helpful', 'amazing', 'good', 'thanks', 'thank', 'fast', 'perfect', 'easy', 'smooth', 'best'];\nconst CATS = { billing: ['bill', 'charge', 'invoice', 'refund', 'payment', 'pricing', 'money', 'subscription'], bug: ['bug', 'crash', 'error', 'broken', 'fail', 'glitch', 'freezes'], feature: ['feature', 'request', 'wish', 'integrate', 'integration', 'export'], support: ['support', 'ticket', 'reply', 'response', 'no answer'] };\nconst low = text.toLowerCase();\nconst neg = NEG.filter(w => low.includes(w)).length;\nconst pos = POS.filter(w => low.includes(w)).length;\nlet sentiment = 'neutral';\nif (neg > pos) sentiment = 'negative'; else if (pos > neg) sentiment = 'positive';\nconst rating = Number(b.rating);\nif (Number.isFinite(rating)) sentiment = rating <= 6 ? 'negative' : (rating >= 9 ? 'positive' : 'neutral');\nlet category = 'general';\nfor (const cat of Object.keys(CATS)) { if (CATS[cat].some(w => low.includes(w))) { category = cat; break; } }\nconst urgent = sentiment === 'negative' && ['bug', 'support', 'billing'].includes(category);\nconst now = new Date(Date.now() + 19800000);\ns.fb[id] = { id, from: from || 'anonymous', channel: String(b.channel || '').slice(0, 30), text: text,\n  rating: Number.isFinite(rating) ? rating : null, sentiment: sentiment, category: category, urgent: urgent,\n  acted: false, actedBy: '', actedOn: '', added: now.toISOString(), addedDate: now.toISOString().slice(0, 10) };\nif (Object.keys(s.fb).length > 500) { for (const k of Object.keys(s.fb).slice(0, 100)) delete s.fb[k]; }\nreturn [{ json: { ok: true, id, sentiment, category, urgent } }];"
+      },
+      "id": "589479ec-e6fa-4932-adba-a74762a08131",
+      "name": "Collect Feedback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "4f4bfbd8-7b2c-4eab-98a4-2cf8143602ba",
+      "name": "Respond Collected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "feedback-act",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "0b97fd17-6087-42ce-821a-292281d64598",
+      "name": "POST /feedback-act",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark feedback handled: POST /feedback-act {id, owner?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.fb = s.fb || {};\nconst f = s.fb[String(b.id || '').trim().toUpperCase()];\nif (!f) return [{ json: { ok: false, error: 'unknown feedback id' } }];\nf.acted = true;\nf.actedBy = String(b.owner || '').slice(0, 40);\nf.actedOn = new Date(Date.now() + 19800000).toISOString();\nreturn [{ json: { ok: true, id: f.id, acted: true, actedBy: f.actedBy } }];"
+      },
+      "id": "c52d3140-0a14-400b-beea-68047626a633",
+      "name": "Mark Acted",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "42fc2b86-2572-4aab-b4d7-db748c57086d",
+      "name": "Respond Acted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "1bbc51c2-6c85-4d4d-a42c-e2556b4b8680",
+      "name": "Daily 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 10 AM IST: new urgent feedback (last 24h) + urgent items still unhandled.\nconst s = $getWorkflowStaticData('global');\ns.fb = s.fb || {};\nconst dayAgo = new Date(Date.now() + 19800000 - 86400000).toISOString();\nconst fresh = [], stale = [];\nfor (const f of Object.values(s.fb)) {\n  if (!f.urgent || f.acted) continue;\n  if (f.added >= dayAgo) fresh.push(f); else stale.push(f);\n}\nif (!fresh.length && !stale.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst cut = t => esc(String(t || '').slice(0, 90));\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Urgent feedback, ' + new Date(Date.now() + 19800000).toISOString().slice(0, 10) + '</h2>';\nif (fresh.length) html += '<h3 style=\"color:#c5221f;\">New urgent (last 24h, ' + fresh.length + ')</h3>' + fresh.map(f =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(f.from) + '</b> [' + f.category + (f.rating !== null ? ', rated ' + f.rating + '/10' : '') + '] ref ' + f.id +\n  '<br>' + cut(f.text) + '</p>').join('');\nif (stale.length) html += '<h3 style=\"color:#b7791f;\">Still unhandled (' + stale.length + ')</h3>' + stale.map(f =>\n  '<p style=\"margin:6px 0;\">' + esc(f.from) + ' [' + f.category + '] ref ' + f.id + ', reported ' + f.added.slice(0, 10) + '<br>' + cut(f.text) + '</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Close: POST /feedback-act {id, owner}.</p></div>';\nreturn [{ json: { send: true, fresh: fresh.length, stale: stale.length,\n  subject: 'Feedback: ' + fresh.length + ' new urgent, ' + stale.length + ' unhandled', html } }];"
+      },
+      "id": "de0cc354-c1fb-4c6a-9f46-8efe874b461c",
+      "name": "Urgent Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5c3fee0-a2a3-4337-8e59-f674304f2e1f",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a8791b17-f88d-4c14-85ba-97a81fd8441e",
+      "name": "Any Urgent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "6dee9ebe-5770-40d8-a0de-91ffca49a5c9",
+      "name": "Send Urgent Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 11 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "2cfc173c-9091-450b-993d-aaad56ccf0f7",
+      "name": "Friday 5 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 5 PM IST: weekly feedback review with sentiment trend, themes, mini-NPS.\nconst s = $getWorkflowStaticData('global');\ns.fb = s.fb || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst twoWeekAgo = new Date(now.getTime() - 14 * 86400000).toISOString();\nconst week = Object.values(s.fb).filter(f => f.added >= weekAgo);\nconst prior = Object.values(s.fb).filter(f => f.added >= twoWeekAgo && f.added < weekAgo);\nconst cnt = (arr, k) => arr.filter(f => f.sentiment === k).length;\nconst byCat = {};\nfor (const f of week) byCat[f.category] = (byCat[f.category] || 0) + 1;\nconst rated = week.filter(f => f.rating !== null);\nlet nps = null;\nif (rated.length >= 3) {\n  const prom = rated.filter(f => f.rating >= 9).length;\n  const detr = rated.filter(f => f.rating <= 6).length;\n  nps = Math.round((prom - detr) / rated.length * 100);\n}\nconst avg = rated.length ? (rated.reduce((t, f) => t + f.rating, 0) / rated.length).toFixed(1) : null;\nconst STOP = ['that', 'this', 'with', 'your', 'have', 'from', 'they', 'been', 'were', 'when', 'what', 'very', 'just', 'than', 'then', 'into', 'also', 'some', 'will', 'would', 'there', 'their', 'about', 'after', 'only', 'more', 'much', 'them', 'even', 'over', 'really', 'because', 'which', 'while', 'before', 'other', 'still', 'need', 'want', 'please', 'hello', 'team', 'product', 'using', 'used', 'looks', 'like', 'time', 'make', 'made', 'does', 'dont', 'doesnt', 'cant', 'wont', 'isnt', 'the', 'and', 'for', 'but', 'not', 'you', 'are', 'was', 'has', 'had', 'can', 'did', 'get', 'got', 'out', 'all', 'one', 'two', 'why', 'how', 'who', 'app'];\nconst freq = {};\nfor (const f of week.filter(f => f.sentiment === 'negative')) {\n  for (const w of f.text.toLowerCase().replace(/[^a-z ]/g, ' ').split(/\\s+/)) {\n    if (w.length > 3 && !STOP.includes(w)) freq[w] = (freq[w] || 0) + 1;\n  }\n}\nconst themes = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 5);\nconst unacted = week.filter(f => f.sentiment === 'negative' && !f.acted).sort((a, b) => a.added.localeCompare(b.added));\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly feedback review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + week.length + ' items this week (' + cnt(week, 'positive') + ' positive / ' + cnt(week, 'negative') + ' negative / ' + cnt(week, 'neutral') + ' neutral)' +\n  (prior.length ? ' vs ' + prior.length + ' last week' : '') +\n  (avg !== null ? ' &middot; avg rating ' + avg + '/10' : '') + (nps !== null ? ' &middot; mini-NPS <b>' + nps + '</b>' : '') + '</p>';\nif (themes.length) html += '<h3 style=\"color:#c5221f;\">Top negative themes</h3><p>' + themes.map(e => esc(e[0]) + ' (' + e[1] + ')').join(' &middot; ') + '</p>';\nif (Object.keys(byCat).length) html += '<h3 style=\"color:#1a73e8;\">By category</h3><p>' +\n  Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>';\nif (unacted.length) html += '<h3 style=\"color:#c5221f;\">Negative still unhandled (' + unacted.length + ')</h3><ul>' +\n  unacted.map(f => '<li>ref ' + f.id + ' &ndash; ' + esc(f.from) + ', ' + f.added.slice(0, 10) + ' [' + f.category + ']: ' + esc(String(f.text).slice(0, 80)) + '</li>').join('') + '</ul>';\nif (!week.length) html += '<p style=\"color:#5f6368;\">No feedback logged this week. POST /feedback-add {from, channel, text, rating?}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, items: week.length, nps: nps,\n  subject: 'Weekly feedback: ' + week.length + ' items' + (nps !== null ? ', NPS ' + nps : '') + ', ' + unacted.length + ' unhandled negative', html } }];"
+      },
+      "id": "435ad8b5-1a90-4e63-8c46-707ff5c606b9",
+      "name": "Weekly Feedback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "aae5130e-d184-4886-bb32-f55865169c31",
+      "name": "Send Weekly Feedback",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /feedback-add": {
+      "main": [
+        [
+          {
+            "node": "Collect Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Feedback": {
+      "main": [
+        [
+          {
+            "node": "Respond Collected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /feedback-act": {
+      "main": [
+        [
+          {
+            "node": "Mark Acted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Acted": {
+      "main": [
+        [
+          {
+            "node": "Respond Acted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Urgent Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Urgent Sweep": {
+      "main": [
+        [
+          {
+            "node": "Any Urgent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Urgent?": {
+      "main": [
+        [
+          {
+            "node": "Send Urgent Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 5 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Feedback": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

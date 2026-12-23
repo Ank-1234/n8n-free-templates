@@ -157,3 +157,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [28 Content Calendar + Publish Streak](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Social_Media/28_Content_Calendar_Streak.json)
 [29 E-comm Order Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/29_Ecomm_Order_Tracker.json)
+
+# Continuing daily additions (23 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 30 | Uptime Status Monitor | POST /service-add registers a URL to watch; POST /service-mode flips it active/maintenance/paused | Real daily HTTP pings (7:15 AM IST) through an HTTP Request node with neverError + ordered pass-through, down = no response or 5xx, outage start / still-down / recovery events, flapping detection (4+ state flips in the last 60 checks), rolling uptime percentage, maintenance windows suppress alerts, 4xx services listed separately |
+| 31 | Feedback Loop Tracker | POST /feedback-add logs feedback with keyword-based sentiment + category tagging (billing, bug, feature, support); POST /feedback-act closes items | Urgent flag on negative bug/support/billing, daily 10 AM IST sweep for new urgent (24h) + stale unhandled with ages, Friday 5 PM IST weekly review with sentiment trend vs prior week, top negative keyword themes, category split, average rating and a mini-NPS from ratings |
+
+[30 Uptime Status Monitor](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/DevOps/30_Uptime_Status_Monitor.json)
+[31 Feedback Loop Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Support/31_Feedback_Loop_Tracker.json)
