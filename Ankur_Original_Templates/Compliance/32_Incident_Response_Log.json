@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Incident & Breach Response Log",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "incident-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e4e5abc5-8581-4585-9cd1-154e1fdcf83f",
+      "name": "POST /incident-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log an incident: POST /incident-add {title, severity: P1|P2|P3, detected?, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst title = String(b.title || '').trim().slice(0, 140);\nconst sev = String(b.severity || 'P2').toUpperCase().trim();\nif (!title) return [{ json: { ok: false, error: 'title is required' } }];\nif (!['P1', 'P2', 'P3'].includes(sev)) return [{ json: { ok: false, error: 'severity must be P1, P2 or P3' } }];\nconst s = $getWorkflowStaticData('global');\ns.inc = s.inc || {}; s.incSeq = (s.incSeq || 0) + 1;\nconst id = 'I' + String(s.incSeq).padStart(3, '0');\nconst now = new Date(Date.now() + 19800000);\nconst detected = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}/.test(b.detected || '') ? new Date(b.detected).toISOString() : now.toISOString();\ns.inc[id] = { id, title, severity: sev, status: 'open', detected: detected, detectedDate: detected.slice(0, 10),\n  contained: '', resolved: '', reported: '', note: String(b.note || '').slice(0, 160),\n  reportDue: new Date(new Date(detected).getTime() + 6 * 3600000).toISOString() };\nif (Object.keys(s.inc).length > 300) { for (const k of Object.keys(s.inc).slice(0, 60)) delete s.inc[k]; }\nreturn [{ json: { ok: true, id, severity: sev, status: 'open', reportDue: s.inc[id].reportDue,\n  note: 'regulatory clock: report within 6h of detection' } }];"
+      },
+      "id": "895c4ac8-ed02-4117-b949-34a106a4dab6",
+      "name": "Log Incident",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "5f1d2ed7-60b2-4698-9fd7-39e8891c52fd",
+      "name": "Respond Logged",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "incident-act",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "50e38bef-f247-4177-b05a-eb9dcbfdd5b8",
+      "name": "POST /incident-act",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move an incident: POST /incident-act {id, action: contain|resolve|report, note?}\nconst ACTIONS = ['contain', 'resolve', 'report'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.inc = s.inc || {};\nconst it = s.inc[String(b.id || '').trim().toUpperCase()];\nif (!it) return [{ json: { ok: false, error: 'unknown incident id' } }];\nconst action = String(b.action || '').toLowerCase().trim();\nif (!ACTIONS.includes(action)) return [{ json: { ok: false, error: 'action must be one of: ' + ACTIONS.join(', ') } }];\nif (action === 'resolve' && it.status === 'resolved') return [{ json: { ok: false, error: 'already resolved' } }];\nconst now = new Date(Date.now() + 19800000).toISOString();\nif (action === 'contain') { it.status = 'contained'; it.contained = it.contained || now; }\nif (action === 'resolve') { it.status = 'resolved'; it.resolved = now; }\nif (action === 'report') { it.reported = it.reported || now; }\nif (b.note) it.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: it.id, status: it.status, reported: !!it.reported } }];"
+      },
+      "id": "35355d6e-bb30-4dfd-b24d-ae8bbbad2f46",
+      "name": "Apply Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "35089b31-de95-4980-985b-61c92d880d2f",
+      "name": "Respond Action",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "d6bfe5f2-0c0a-4595-ae5c-560965ef7b10",
+      "name": "Daily 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9 AM IST: regulatory report clock (6h from detection) + aging P1s.\nconst s = $getWorkflowStaticData('global');\ns.inc = s.inc || {};\nconst now = new Date(Date.now() + 19800000);\nconst clock = [], aging = [];\nfor (const it of Object.values(s.inc)) {\n  if (!it.reported) {\n    const hrsLeft = (new Date(it.reportDue) - now) / 3600000;\n    if (hrsLeft <= 3) clock.push({ it: it, hrsLeft: hrsLeft, overdue: hrsLeft < 0 });\n  }\n  if (it.status !== 'resolved' && it.severity === 'P1' && (now - new Date(it.detected)) / 3600000 > 24) aging.push(it);\n}\nif (!clock.length && !aging.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Incident board, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (clock.length) html += '<h3 style=\"color:#c5221f;\">Regulatory report clock (report within 6h of detection)</h3>' + clock.map(e =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(e.it.title) + '</b> [' + e.it.severity + ', ' + e.it.status + '] ref ' + e.it.id + ' &ndash; ' +\n  (e.overdue ? '<span style=\"color:#c5221f;\">OVERDUE by ' + Math.abs(Math.round(e.hrsLeft)) + 'h</span>' : 'due in ' + Math.round(e.hrsLeft) + 'h') +\n  (e.it.reported ? '' : '') + '</p>').join('');\nif (aging.length) html += '<h3 style=\"color:#b7791f;\">P1 open 24h+ (' + aging.length + ')</h3>' + aging.map(it =>\n  '<p style=\"margin:6px 0;\">ref ' + it.id + ' &ndash; ' + esc(it.title) + ', detected ' + it.detected.slice(0, 16).replace('T', ' ') + ' IST, status ' + it.status + '</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Act: POST /incident-act {id, action: contain|resolve|report}.</p></div>';\nreturn [{ json: { send: true, clock: clock.length, aging: aging.length,\n  subject: 'Incidents: ' + clock.length + ' report clock due, ' + aging.length + ' P1 open 24h+', html } }];"
+      },
+      "id": "801c7959-9c97-4882-a669-527a97a3cff9",
+      "name": "Clock Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "51a898d0-9b1e-47cd-b664-ac6f4f163a6e",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3b52056f-ab0c-431d-9f93-ce7d69672608",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "d2be83b1-ff18-4fa0-81dd-c00fd214815d",
+      "name": "Send Incident Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "e2cdcb11-f83c-4806-8cb8-78b9f2fa3142",
+      "name": "Monday 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 10 AM IST: weekly incident review with MTTR and reporting hygiene.\nconst s = $getWorkflowStaticData('global');\ns.inc = s.inc || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst week = Object.values(s.inc).filter(x => x.detected >= weekAgo);\nconst bySev = {};\nfor (const it of week) bySev[it.severity] = (bySev[it.severity] || 0) + 1;\nconst resolved = week.filter(x => x.resolved);\nconst mttrs = resolved.map(x => (new Date(x.resolved) - new Date(x.detected)) / 3600000).sort((a, b) => a - b);\nconst median = mttrs.length ? (mttrs.length % 2 ? mttrs[(mttrs.length - 1) / 2] : (mttrs[mttrs.length / 2 - 1] + mttrs[mttrs.length / 2]) / 2) : null;\nconst unreported = week.filter(x => !x.reported);\nconst stillOpen = week.filter(x => x.status !== 'resolved');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly incident review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + week.length + ' incident' + (week.length === 1 ? '' : 's') + ' this week (' +\n  Object.entries(bySev).map(e => e[0] + ': ' + e[1]).join(' &middot; ') + ')' +\n  (median !== null ? ' &middot; median time to resolve <b>' + Math.round(median) + ' h</b> across ' + resolved.length + ' resolved' : '') + '</p>';\nif (unreported.length) html += '<p style=\"color:' + (unreported.some(x => !x.resolved) ? '#c5221f' : '#b7791f') + ';\"><b>' + unreported.length + ' not yet marked reported</b> to the regulator. Mark with POST /incident-act {id, action: report}.</p>';\nif (stillOpen.length) html += '<h3 style=\"color:#c5221f;\">Still open (' + stillOpen.length + ')</h3><ul>' +\n  stillOpen.map(x => '<li>ref ' + x.id + ' &ndash; ' + esc(x.title) + ' [' + x.severity + ', ' + x.status + '], detected ' + x.detectedDate + '</li>').join('') + '</ul>';\nif (!week.length) html += '<p style=\"color:#188038;\">No incidents logged this week. Clean week.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, incidents: week.length, unreported: unreported.length,\n  subject: 'Weekly incidents: ' + week.length + ' logged' + (median !== null ? ', MTTR ' + Math.round(median) + 'h' : '') + ', ' + unreported.length + ' unreported', html } }];"
+      },
+      "id": "c509317a-267c-428f-bc80-002ea7bcb2e5",
+      "name": "Weekly Incident Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "8d3f4d38-fe0b-4582-9ac1-1b917d744988",
+      "name": "Send Weekly Incidents",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /incident-add": {
+      "main": [
+        [
+          {
+            "node": "Log Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Incident": {
+      "main": [
+        [
+          {
+            "node": "Respond Logged",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /incident-act": {
+      "main": [
+        [
+          {
+            "node": "Apply Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Action": {
+      "main": [
+        [
+          {
+            "node": "Respond Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Clock Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clock Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Incident Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Incident Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Incident Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Incidents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

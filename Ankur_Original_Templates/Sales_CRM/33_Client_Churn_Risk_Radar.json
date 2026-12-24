@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Client Churn Risk Radar",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "client-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "05254644-163a-43a4-8506-762eb076b249",
+      "name": "POST /client-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Register a client: POST /client-add {name, plan?, mrr?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst name = String(b.name || '').trim().slice(0, 60);\nif (!name) return [{ json: { ok: false, error: 'name is required' } }];\nconst s = $getWorkflowStaticData('global');\ns.clients = s.clients || {};\nconst dupe = Object.values(s.clients).find(c => c.name.toLowerCase() === name.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: 'already tracked as ' + dupe.id } }];\ns.cliSeq = (s.cliSeq || 0) + 1;\nconst id = 'K' + String(s.cliSeq).padStart(3, '0');\nconst mrr = Number(b.mrr) >= 0 ? Number(b.mrr) : 0;\nconst now = new Date(Date.now() + 19800000).toISOString();\ns.clients[id] = { id, name, plan: String(b.plan || 'standard').slice(0, 20), mrr: Math.round(mrr * 100) / 100,\n  added: now, lastTouch: now, lastKind: 'onboarding', touchCount: 0, risk: 'low', riskSince: '', recovered: false };\nif (Object.keys(s.clients).length > 300) { for (const k of Object.keys(s.clients).slice(0, 60)) delete s.clients[k]; }\nreturn [{ json: { ok: true, id, name, mrr: s.clients[id].mrr, note: 'risk starts low; daily 9:30 AM IST sweep flags 14+/21+ idle days' } }];"
+      },
+      "id": "88df45ff-23e0-469d-86b8-b8e34fe8f8e2",
+      "name": "Add Client",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "5e7a20f6-f968-474d-807b-b867481bb05f",
+      "name": "Respond Client",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "client-touch",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "4aa9bd0b-da77-4d18-9cdf-43a05796c3c7",
+      "name": "POST /client-touch",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a client touch: POST /client-touch {id, kind: call|meeting|email|issue|usage}\nconst KINDS = ['call', 'meeting', 'email', 'issue', 'usage'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.clients = s.clients || {};\nconst c = s.clients[String(b.id || '').trim().toUpperCase()];\nif (!c) return [{ json: { ok: false, error: 'unknown client id' } }];\nconst kind = String(b.kind || 'call').toLowerCase().trim();\nif (!KINDS.includes(kind)) return [{ json: { ok: false, error: 'kind must be one of: ' + KINDS.join(', ') } }];\nc.lastTouch = new Date(Date.now() + 19800000).toISOString();\nc.lastKind = kind;\nc.touchCount = (c.touchCount || 0) + 1;\nc.recovered = c.risk !== 'low';\nreturn [{ json: { ok: true, id: c.id, name: c.name, kind: kind, touches: c.touchCount, note: c.recovered ? 'was ' + c.risk + ' risk; next sweep records recovery' : undefined } }];"
+      },
+      "id": "42be185b-481b-4878-b7aa-f58d69805f1f",
+      "name": "Log Touch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "6bbac00a-be22-4117-a424-6b29057af658",
+      "name": "Respond Touch",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "38bba8b2-feff-4644-91d9-60fab6fa9c7f",
+      "name": "Daily 9:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9:30 AM IST: engagement decay, risk transitions, recoveries.\nconst s = $getWorkflowStaticData('global');\ns.clients = s.clients || {};\nconst now = new Date(Date.now() + 19800000);\nconst newHigh = [], recovered = [];\nfor (const c of Object.values(s.clients)) {\n  const d = Math.floor((now - new Date(c.lastTouch)) / 86400000);\n  const risk = d >= 21 ? 'high' : (d >= 14 ? 'medium' : 'low');\n  if (c.recovered && risk === 'low' && c.risk !== 'low') recovered.push({ c: c, d: d });\n  c.recovered = false;\n  if (risk !== c.risk) {\n    if (risk === 'high' && c.risk !== 'high') newHigh.push({ c: c, d: d });\n    c.risk = risk;\n    c.riskSince = now.toISOString().slice(0, 10);\n  }\n}\nif (!newHigh.length && !recovered.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Churn radar, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (newHigh.length) html += '<h3 style=\"color:#c5221f;\">New HIGH risk (' + newHigh.length + ')</h3>' + newHigh.map(e =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(e.c.name) + '</b> [' + esc(e.c.plan) + (e.c.mrr ? ', ' + money(e.c.mrr) + '/mo' : '') + '] &ndash; ' + e.d + ' days since last ' + e.c.lastKind +\n  ', ref ' + e.c.id + '</p>').join('');\nif (recovered.length) html += '<h3 style=\"color:#188038;\">Recovered (' + recovered.length + ')</h3>' + recovered.map(e =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(e.c.name) + '</b> touched again after ' + e.d + ' idle days, back to low risk</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Touch: POST /client-touch {id, kind: call|meeting|email|issue|usage}.</p></div>';\nreturn [{ json: { send: true, newHigh: newHigh.length, recovered: recovered.length,\n  subject: 'Churn radar: ' + newHigh.length + ' new high-risk client' + (newHigh.length === 1 ? '' : 's'), html } }];"
+      },
+      "id": "49a7d2e2-8b3f-43dd-8976-03be1ac75283",
+      "name": "Risk Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d11adf27-f633-43d7-bb7b-e2f61e6e2985",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "89b30eef-c01d-4960-9ff7-7e3793ab65a7",
+      "name": "Changes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "13245557-60ec-485d-9ad3-975a6217cea6",
+      "name": "Send Churn Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 5 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "289abbb9-cc95-4065-a6c0-a9204bafd0a1",
+      "name": "Monday 11 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 11 AM IST: weekly churn review with MRR at risk.\nconst s = $getWorkflowStaticData('global');\ns.clients = s.clients || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst dist = { high: 0, medium: 0, low: 0 };\nlet mrrAtRisk = 0, mrrTotal = 0;\nconst untouched = [], hotMrr = [];\nfor (const c of Object.values(s.clients)) {\n  mrrTotal += c.mrr;\n  dist[c.risk] = (dist[c.risk] || 0) + 1;\n  const d = Math.floor((now - new Date(c.lastTouch)) / 86400000);\n  if (c.risk !== 'low') mrrAtRisk += c.mrr;\n  if (d >= 30) untouched.push({ c: c, d: d });\n  if (c.risk === 'high') hotMrr.push({ c: c, d: d });\n}\nconst touchedThisWeek = Object.values(s.clients).filter(c => (now - new Date(c.lastTouch)) / 86400000 <= 7).length;\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly churn review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + Object.keys(s.clients).length + ' clients &middot; high ' + dist.high + ' / medium ' + dist.medium + ' / low ' + dist.low +\n  ' &middot; MRR at risk <b style=\"color:' + (mrrAtRisk ? '#c5221f' : '#188038') + ';\">' + money(mrrAtRisk) + '</b> of ' + money(mrrTotal) + ' total &middot; ' + touchedThisWeek + ' touched this week</p>';\nhotMrr.sort((a, b) => b.c.mrr - a.c.mrr);\nif (hotMrr.length) html += '<h3 style=\"color:#c5221f;\">High-risk clients by MRR</h3><ul>' +\n  hotMrr.slice(0, 5).map(e => '<li>' + esc(e.c.name) + ' &ndash; ' + money(e.c.mrr) + '/mo, ' + e.d + ' days idle, ref ' + e.c.id + '</li>').join('') + '</ul>';\nuntouched.sort((a, b) => b.d - a.d);\nif (untouched.length) html += '<p style=\"color:#b7791f;\"><b>' + untouched.length + ' client' + (untouched.length === 1 ? '' : 's') + ' untouched 30+ days</b>' +\n  (untouched.length <= 5 ? ': ' + untouched.map(e => esc(e.c.name) + ' (' + e.d + 'd)').join(', ') : ' (worst: ' + untouched[0].c.name + ', ' + untouched[0].d + ' days)') + '.</p>';\nif (!Object.keys(s.clients).length) html += '<p style=\"color:#5f6368;\">No clients tracked yet. POST /client-add {name, plan, mrr}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, high: dist.high, mrrAtRisk: mrrAtRisk,\n  subject: 'Weekly churn: ' + dist.high + ' high / ' + dist.medium + ' medium, ' + money(mrrAtRisk) + ' MRR at risk', html } }];"
+      },
+      "id": "91df0036-8f67-41df-9a91-60edd945e41e",
+      "name": "Weekly Churn Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "2a4386b7-3e02-4e89-814b-bcd357b425e5",
+      "name": "Send Weekly Churn",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /client-add": {
+      "main": [
+        [
+          {
+            "node": "Add Client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Client": {
+      "main": [
+        [
+          {
+            "node": "Respond Client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /client-touch": {
+      "main": [
+        [
+          {
+            "node": "Log Touch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Touch": {
+      "main": [
+        [
+          {
+            "node": "Respond Touch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Risk Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Risk Sweep": {
+      "main": [
+        [
+          {
+            "node": "Changes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Changes?": {
+      "main": [
+        [
+          {
+            "node": "Send Churn Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 11 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Churn Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Churn Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Churn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

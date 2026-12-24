@@ -167,3 +167,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [30 Uptime Status Monitor](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/DevOps/30_Uptime_Status_Monitor.json)
 [31 Feedback Loop Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Support/31_Feedback_Loop_Tracker.json)
+
+# Continuing daily additions (24 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 32 | Incident & Breach Response Log | POST /incident-add logs an incident with severity P1/P2/P3; POST /incident-act moves it contain/resolve/report | Regulatory report clock: every incident gets a report-due = detection + 6h, daily 9 AM IST sweep flags clocks due in 3h or overdue (even resolved-but-unreported), P1 open 24h+ escalation, Monday 10 AM IST weekly review with incident count by severity, median MTTR and unreported list |
+| 33 | Client Churn Risk Radar | POST /client-add registers clients with plan and MRR; POST /client-touch logs call/meeting/email/issue/usage touches | Daily 9:30 AM IST engagement decay sweep: 14+ idle days = medium risk, 21+ = high, transitions and recoveries (touch after high/medium) detected by state diff, Monday 11 AM IST review with MRR at risk vs total, risk distribution, high-risk clients ranked by MRR and 30+ day untouched list |
+
+[32 Incident & Breach Response Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/32_Incident_Response_Log.json)
+[33 Client Churn Risk Radar](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/33_Client_Churn_Risk_Radar.json)
