@@ -1,0 +1,415 @@
+{
+  "name": "Ankur Original: Fundraising Pipeline Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fund-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "37151b92-2ccf-446d-8052-37e96f9a1187",
+      "name": "POST /fund-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add an investor to the pipeline: POST /fund-add {investor, type?, round?, note?}\nconst STAGES = ['researched', 'contacted', 'meeting', 'diligence', 'term_sheet', 'closed_won', 'closed_lost'];\nconst TYPES = ['angel', 'vc', 'fund', 'family', 'other'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst investor = String(b.investor || '').trim().slice(0, 80);\nif (!investor) return [{ json: { ok: false, error: 'investor is required' } }];\nconst type = TYPES.includes(String(b.type || 'vc').toLowerCase()) ? String(b.type).toLowerCase() : 'vc';\nconst s = $getWorkflowStaticData('global');\ns.fund = s.fund || {};\nconst dupe = Object.values(s.fund).find(f => !f.won && f.investor.toLowerCase() === investor.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: 'already in the pipeline as ' + dupe.id } }];\ns.fundSeq = (s.fundSeq || 0) + 1;\nconst id = 'G' + String(s.fundSeq).padStart(3, '0');\nconst now = new Date(Date.now() + 19800000).toISOString();\ns.fund[id] = { id, investor, type, round: String(b.round || '').slice(0, 20), note: String(b.note || '').slice(0, 140),\n  stage: 'researched', hist: [{ stage: 'researched', at: now }], added: now };\nif (Object.keys(s.fund).length > 300) { for (const k of Object.keys(s.fund).slice(0, 60)) delete s.fund[k]; }\nreturn [{ json: { ok: true, id, investor, stage: 'researched', stages: STAGES.join(' > ') } }];"
+      },
+      "id": "a2ecf814-604d-49ef-8293-15b2623287e7",
+      "name": "Add Deal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "7dbf1d58-258c-4193-a2c4-35d219aec588",
+      "name": "Respond Deal",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fund-stage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "79517ce0-b81a-43da-a12a-16328a35ce6d",
+      "name": "POST /fund-stage",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move a deal: POST /fund-stage {id, stage, note?}\nconst STAGES = ['researched', 'contacted', 'meeting', 'diligence', 'term_sheet', 'closed_won', 'closed_lost'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.fund = s.fund || {};\nconst f = s.fund[String(b.id || '').trim().toUpperCase()];\nif (!f) return [{ json: { ok: false, error: 'unknown deal id' } }];\nconst stage = String(b.stage || '').toLowerCase().trim();\nif (!STAGES.includes(stage)) return [{ json: { ok: false, error: 'stage must be one of: ' + STAGES.join(', ') } }];\nif (stage === f.stage) return [{ json: { ok: false, error: 'already at stage ' + stage } }];\nif (f.stage.startsWith('closed_')) return [{ json: { ok: false, error: 'deal already ' + f.stage } }];\nf.stage = stage;\nf.hist.push({ stage: stage, at: new Date(Date.now() + 19800000).toISOString() });\nif (b.note) f.note = String(b.note).slice(0, 140);\nreturn [{ json: { ok: true, id: f.id, investor: f.investor, stage: stage } }];"
+      },
+      "id": "25973b77-3a66-4432-91f6-8d9ea70564d7",
+      "name": "Move Stage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "69dafb26-37d9-4f6d-81b1-f298c3ac3d75",
+      "name": "Respond Stage",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fund-round",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2751c7ef-0810-47d2-9772-83570a8e0f51",
+      "name": "POST /fund-round",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Set the raise: POST /fund-round {target, raised?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst target = Number(b.target);\nif (!(target > 0)) return [{ json: { ok: false, error: 'target must be a positive number' } }];\nconst s = $getWorkflowStaticData('global');\ns.raise = { target: target, raised: Number(b.raised) >= 0 ? Number(b.raised) : (s.raise ? s.raise.raised : 0), set: new Date(Date.now() + 19800000).toISOString().slice(0, 10) };\nreturn [{ json: { ok: true, target: s.raise.target, raised: s.raise.raised } }];"
+      },
+      "id": "7102a5f6-f055-49c3-95ef-8c83646d0672",
+      "name": "Set Raise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "25ac2650-0fe7-4120-a01c-21be3888dcbd",
+      "name": "Respond Raise",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "c119ae8e-f237-4535-bfcd-5f68d71b246c",
+      "name": "Daily 9:15 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9:15 AM IST: deals sitting 7+ days in an active stage need a nudge.\nconst s = $getWorkflowStaticData('global');\ns.fund = s.fund || {};\nconst now = new Date(Date.now() + 19800000);\nconst nudges = [];\nfor (const f of Object.values(s.fund)) {\n  if (!['contacted', 'meeting', 'diligence', 'term_sheet'].includes(f.stage)) continue;\n  const last = f.hist[f.hist.length - 1];\n  const days = Math.floor((now - new Date(last.at)) / 86400000);\n  if (days >= 7) nudges.push({ f: f, days: days });\n}\nif (!nudges.length) return [{ json: { send: false } }];\nnudges.sort((a, b) => b.days - a.days);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#b7791f;\">Fundraising nudges, ' + now.toISOString().slice(0, 10) + '</h2>' +\n  nudges.map(e => '<p style=\"margin:6px 0;\"><b>' + esc(e.f.investor) + '</b> [' + e.f.type + (e.f.round ? ', ' + esc(e.f.round) : '') + '] ref ' + e.f.id +\n  ' &ndash; in <b>' + e.f.stage + '</b> for ' + e.days + ' days' + (e.f.note ? ' (' + esc(e.f.note) + ')' : '') + '</p>').join('') +\n  '<p style=\"color:#5f6368;font-size:12px;\">Move: POST /fund-stage {id, stage}.</p></div>';\nreturn [{ json: { send: true, nudges: nudges.length,\n  subject: 'Fundraising: ' + nudges.length + ' deal(s) idle 7+ days', html } }];"
+      },
+      "id": "105c87b0-ecea-4877-bdbf-cd2821f0d8c4",
+      "name": "Nudge Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c3b538b1-43fd-45c6-a238-a4f2996216b6",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b312b6bc-c856-4b0e-aabc-335d6179d023",
+      "name": "Stale Deals?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "dbd0d755-3d1d-4acf-bb22-62950a717156",
+      "name": "Send Fund Nudge",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        1020
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 5 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "b9c9ed51-dfad-40a0-b5c3-01ce4ee9238e",
+      "name": "Monday 10:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 10:30 AM IST: weekly fundraising review.\nconst s = $getWorkflowStaticData('global');\ns.fund = s.fund || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst STAGES = ['researched', 'contacted', 'meeting', 'diligence', 'term_sheet', 'closed_won', 'closed_lost'];\nconst funnel = {};\nfor (const st of STAGES) funnel[st] = 0;\nfor (const f of Object.values(s.fund)) funnel[f.stage]++;\nconst stuck = [];\nfor (const f of Object.values(s.fund)) {\n  if (f.stage.startsWith('closed_')) continue;\n  const days = Math.floor((now - new Date(f.hist[f.hist.length - 1].at)) / 86400000);\n  if (days >= 14) stuck.push({ f: f, days: days });\n}\nstuck.sort((a, b) => b.days - a.days);\nconst won = Object.values(s.fund).filter(f => f.stage === 'closed_won');\nconst lost = Object.values(s.fund).filter(f => f.stage === 'closed_lost');\nconst target = s.raise ? s.raise.target : null;\nconst raised = s.raise ? s.raise.raised : 0;\nconst pct = target ? Math.round(Math.min(100, raised / target * 100)) : null;\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly fundraising review, ' + t0 + '</h2>';\nif (target) html += '<p style=\"font-size:15px;\">Raise: <b>' + money(raised) + '</b> of ' + money(target) + (pct !== null ? ' (<b>' + pct + '%</b>)' : '') + ' &middot; ' + won.length + ' committed &middot; ' + lost.length + ' passed</p>';\nhtml += '<h3 style=\"color:#1a73e8;\">Funnel</h3><p>' + STAGES.map(st => esc(st) + ': ' + funnel[st]).join(' &middot; ') + '</p>';\nif (stuck.length) html += '<h3 style=\"color:#c5221f;\">Stuck 14+ days (' + stuck.length + ')</h3><ul>' +\n  stuck.map(e => '<li>ref ' + e.f.id + ' &ndash; ' + esc(e.f.investor) + ', ' + e.f.stage + ' for ' + e.days + ' days</li>').join('') + '</ul>';\nif (lost.length) html += '<p style=\"color:#5f6368;\">Passed: ' + lost.map(f => esc(f.investor) + (f.note ? ' (' + esc(f.note) + ')' : '')).join(', ') + '</p>';\nif (!Object.keys(s.fund).length) html += '<p style=\"color:#5f6368;\">Pipeline empty. POST /fund-add {investor, type, round}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, funnel: funnel, stuck: stuck.length,\n  subject: 'Weekly fundraising: ' + Object.keys(s.fund).length + ' deals, ' + stuck.length + ' stuck 14d+' + (pct !== null ? ', raise ' + pct + '%' : ''), html } }];"
+      },
+      "id": "fb7c3883-ab44-4825-9930-81a39a888796",
+      "name": "Weekly Fund Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ee935b88-8159-47b1-8883-704c9b9a8032",
+      "name": "Send Weekly Fund",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1260
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /fund-add": {
+      "main": [
+        [
+          {
+            "node": "Add Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Deal": {
+      "main": [
+        [
+          {
+            "node": "Respond Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /fund-stage": {
+      "main": [
+        [
+          {
+            "node": "Move Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Stage": {
+      "main": [
+        [
+          {
+            "node": "Respond Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /fund-round": {
+      "main": [
+        [
+          {
+            "node": "Set Raise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Raise": {
+      "main": [
+        [
+          {
+            "node": "Respond Raise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9:15 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Nudge Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nudge Sweep": {
+      "main": [
+        [
+          {
+            "node": "Stale Deals?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stale Deals?": {
+      "main": [
+        [
+          {
+            "node": "Send Fund Nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 10:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Fund Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Fund Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Fund",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,290 @@
+{
+  "name": "Ankur Original: Cap Table & ESOP Vesting Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cap-stake-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "fd974ef0-98ae-4f0e-bf8c-fa7492b2b943",
+      "name": "POST /cap-stake-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Register a stakeholder: POST /cap-stake-add {holder, type: founder|employee|investor, shares, vestMonths?, cliffMonths?, start?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst holder = String(b.holder || '').trim().slice(0, 60);\nconst type = String(b.type || '').toLowerCase().trim();\nconst shares = Number(b.shares);\nconst errors = [];\nif (!holder) errors.push('holder is required');\nif (!['founder', 'employee', 'investor'].includes(type)) errors.push('type must be founder, employee or investor');\nif (!(shares > 0)) errors.push('shares must be a positive number');\nif (errors.length) return [{ json: { ok: false, errors: errors } }];\nconst s = $getWorkflowStaticData('global');\ns.cap = s.cap || {};\nconst dupe = Object.values(s.cap).find(h => !h.exited && h.holder.toLowerCase() === holder.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: 'active holder already on the cap table as ' + dupe.id } }];\ns.capSeq = (s.capSeq || 0) + 1;\nconst id = 'H' + String(s.capSeq).padStart(3, '0');\nconst h = { id, holder, type, shares, added: new Date(Date.now() + 19800000).toISOString(), exited: '', buyer: '' };\nlet vestNote = 'none';\nif (type === 'employee') {\n  const vestMonths = Number(b.vestMonths);\n  const cliffMonths = Number(b.cliffMonths) >= 0 ? Number(b.cliffMonths) : 12;\n  if (!(vestMonths >= 12)) return [{ json: { ok: false, error: 'employee grants need vestMonths >= 12' } }];\n  h.vestMonths = vestMonths;\n  h.cliffMonths = cliffMonths;\n  h.start = /^\\d{4}-\\d{2}-\\d{2}/.test(b.start || '') ? new Date(b.start.slice(0, 10) + 'T00:00:00+05:30').toISOString() : new Date(Date.now() + 19800000).toISOString();\n  h.vested = 0;\n  vestNote = h.vestMonths + 'm vesting after ' + h.cliffMonths + 'm cliff from ' + h.start.slice(0, 10);\n}\ns.cap[id] = h;\nreturn [{ json: { ok: true, id, holder, type, shares, vesting: vestNote } }];"
+      },
+      "id": "cd62ddcb-dd23-491d-ad81-2be5b339449e",
+      "name": "Add Holder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "fef2c8ac-606e-4065-85d6-3703398895de",
+      "name": "Respond Holder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cap-transfer",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "deffc6b2-c017-49a9-9168-196dc92a0406",
+      "name": "POST /cap-transfer",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Transfer shares: POST /cap-transfer {fromId, toId, shares}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.cap = s.cap || {};\nconst from = s.cap[String(b.fromId || '').trim().toUpperCase()];\nconst to = s.cap[String(b.toId || '').trim().toUpperCase()];\nconst shares = Number(b.shares);\nif (!from || from.exited) return [{ json: { ok: false, error: 'unknown or exited fromId' } }];\nif (!to || to.exited) return [{ json: { ok: false, error: 'unknown or exited toId (add them first with /cap-stake-add)' } }];\nif (!(shares > 0) || shares > from.shares) return [{ json: { ok: false, error: 'shares must be positive and at most ' + from.shares } }];\nconst ratio = from.vested !== undefined && from.shares > 0 ? from.vested / from.shares : 0;\nfrom.shares = Math.round((from.shares - shares) * 100) / 100;\nto.shares = Math.round((to.shares + shares) * 100) / 100;\nif (from.vested !== undefined) from.vested = Math.min(from.vested, Math.round(from.shares * 100) / 100);\nif (to.vested !== undefined) {\n  to.vested = Math.round((to.vested + Math.min(shares, Math.round(shares * ratio * 100) / 100)) * 100) / 100;\n}\nreturn [{ json: { ok: true, from: from.holder, to: to.holder, shares: shares } }];"
+      },
+      "id": "9646779b-ca10-4c85-8c4b-d090528aab73",
+      "name": "Transfer Shares",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "9a732b2a-dc91-4ba0-b7bf-0bf6b98254ea",
+      "name": "Respond Transfer",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cap-exit",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "92514a8f-6d32-4b2a-bb94-42b9bc55e9ef",
+      "name": "POST /cap-exit",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record an exit: POST /cap-exit {id, buyer?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.cap = s.cap || {};\nconst h = s.cap[String(b.id || '').trim().toUpperCase()];\nif (!h) return [{ json: { ok: false, error: 'unknown holder id' } }];\nif (h.exited) return [{ json: { ok: false, error: 'already exited on ' + h.exited.slice(0, 10) } }];\nh.exited = new Date(Date.now() + 19800000).toISOString();\nh.buyer = String(b.buyer || '').slice(0, 40);\nreturn [{ json: { ok: true, id: h.id, holder: h.holder, exited: h.exited.slice(0, 10), sharesRemoved: h.shares } }];"
+      },
+      "id": "ccf1dfb7-6d04-48ab-95ce-9f1826f94728",
+      "name": "Record Exit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "32dc8a02-2e81-4e94-858b-a4a324f1005f",
+      "name": "Respond Exit",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "87c04fca-a17d-495e-897f-a64ba202a7fd",
+      "name": "Monthly 1st 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monthly 1st 9 AM IST: vesting progress, upcoming cliffs, ownership table.\nconst s = $getWorkflowStaticData('global');\ns.cap = s.cap || {};\nconst now = new Date(Date.now() + 19800000);\nconst mBetween = (a, b) => { let m = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth()); if (b.getUTCDate() < a.getUTCDate()) m--; return Math.max(0, m); };\nconst active = Object.values(s.cap).filter(h => !h.exited);\nconst total = active.reduce((t, h) => t + h.shares, 0);\nconst newly = [], cliffs = [], fullVest = [];\nfor (const h of active) {\n  if (h.vested === undefined) continue;\n  const months = mBetween(new Date(h.start), now);\n  let vested = 0;\n  if (months > h.cliffMonths) vested = Math.min(h.shares, Math.round((months - h.cliffMonths) * (h.shares / h.vestMonths) * 100) / 100);\n  const delta = Math.round((vested - (h.vested || 0)) * 100) / 100;\n  if (delta > 0) newly.push({ h: h, delta: delta });\n  h.vested = vested;\n  const toCliff = h.cliffMonths - months;\n  if (toCliff > 0 && toCliff <= 2) cliffs.push({ h: h, toCliff: toCliff });\n  const toFull = h.cliffMonths + h.vestMonths - months;\n  if (toFull > 0 && toFull <= 3) fullVest.push({ h: h, toFull: toFull });\n}\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Cap table review, 1st of the month</h2>' +\n  '<p style=\"font-size:15px;\">' + active.length + ' active holders &middot; total <b>' + Number(total).toLocaleString('en-IN') + '</b> shares</p>';\nif (newly.length) html += '<h3 style=\"color:#188038;\">Vested this month</h3><ul>' +\n  newly.map(e => '<li>' + esc(e.h.holder) + ' &ndash; +' + Number(e.delta).toLocaleString('en-IN') + ' shares vested (' + Math.round((e.h.vested || 0) / e.h.shares * 100) + '% of grant), ref ' + e.h.id + '</li>').join('') + '</ul>';\nif (cliffs.length) html += '<p style=\"color:#b7791f;\"><b>Cliff within 2 months:</b> ' + cliffs.map(e => esc(e.h.holder) + ' (' + e.toCliff + ' mo left)').join(', ') + '</p>';\nif (fullVest.length) html += '<p style=\"color:#1a73e8;\"><b>Fully vested within 3 months:</b> ' + fullVest.map(e => esc(e.h.holder) + ' (' + e.toFull + ' mo left)').join(', ') + '</p>';\nconst own = active.slice().sort((a, b) => b.shares - a.shares);\nif (own.length) html += '<h3 style=\"color:#1a73e8;\">Ownership</h3><ul>' +\n  own.slice(0, 6).map(h => '<li>' + esc(h.holder) + ' [' + h.type + '] &ndash; ' + Number(h.shares).toLocaleString('en-IN') + ' shares (' + (total ? Math.round(h.shares / total * 1000) / 10 : 0) + '%)</li>').join('') + '</ul>';\nif (!active.length) html += '<p style=\"color:#5f6368;\">Cap table empty. POST /cap-stake-add {holder, type, shares}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, newly: newly.length, cliffs: cliffs.length,\n  subject: 'Cap table: +' + newly.length + ' vesting step(s) this month, ' + cliffs.length + ' cliff(s) upcoming', html } }];"
+      },
+      "id": "b79408b2-99aa-4c6f-8c87-adc01c54f634",
+      "name": "Cap Table Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "3a41982d-362f-4db4-9412-b57a021bff72",
+      "name": "Send Cap Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1020
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /cap-stake-add": {
+      "main": [
+        [
+          {
+            "node": "Add Holder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Holder": {
+      "main": [
+        [
+          {
+            "node": "Respond Holder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /cap-transfer": {
+      "main": [
+        [
+          {
+            "node": "Transfer Shares",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transfer Shares": {
+      "main": [
+        [
+          {
+            "node": "Respond Transfer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /cap-exit": {
+      "main": [
+        [
+          {
+            "node": "Record Exit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Exit": {
+      "main": [
+        [
+          {
+            "node": "Respond Exit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly 1st 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Cap Table Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cap Table Review": {
+      "main": [
+        [
+          {
+            "node": "Send Cap Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

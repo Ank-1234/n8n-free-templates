@@ -177,3 +177,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [32 Incident & Breach Response Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/32_Incident_Response_Log.json)
 [33 Client Churn Risk Radar](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/33_Client_Churn_Risk_Radar.json)
+
+# Continuing daily additions (25 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 34 | Cap Table & ESOP Vesting Tracker | POST /cap-stake-add registers founders/employees/investors with shares (employees get vestMonths + cliffMonths + start); POST /cap-transfer moves shares; POST /cap-exit records an exit | Calendar-month vesting math (month-diff with day adjustment), vested shares recomputed monthly, Monthly 1st 9 AM IST report with newly-vested deltas per holder, cliffs within 2 months, full-vest within 3 months and an ownership table with percentages |
+| 35 | Fundraising Pipeline Tracker | POST /fund-add adds investors; POST /fund-stage moves them through researched > contacted > meeting > diligence > term_sheet > closed_won/lost; POST /fund-round sets the raise target | Stage history per deal, daily 9:15 AM IST nudge sweep for deals idle 7+ days in active stages, Monday 10:30 AM IST review with full funnel, stuck-14d+ list, committed vs passed, and raise progress percent |
+
+[34 Cap Table & ESOP Vesting Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/34_Cap_Table_Vesting_Tracker.json)
+[35 Fundraising Pipeline Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/35_Fundraising_Pipeline_Tracker.json)
