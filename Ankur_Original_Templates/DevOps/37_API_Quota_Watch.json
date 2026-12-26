@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: API Quota & Rate-Limit Watch",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "quota-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c29a8bc1-e784-4eb8-832c-d64e50f9037a",
+      "name": "POST /quota-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Register an API to watch: POST /quota-add {service, limit, window: day|month}\nconst b = $input.first().json.body || $input.first().json || {};\nconst service = String(b.service || '').trim().slice(0, 40);\nconst limit = Number(b.limit);\nconst win = ['day', 'month'].includes(String(b.window || 'day').toLowerCase()) ? String(b.window).toLowerCase() : 'day';\nif (!service || !(limit > 0)) return [{ json: { ok: false, error: 'send {\"service\": \"kyc-api\", \"limit\": 10000, \"window\": \"day\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.quota = s.quota || {};\nconst dupe = Object.values(s.quota).find(q => !q.retired && q.service.toLowerCase() === service.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: 'already watched as ' + dupe.id } }];\ns.qSeq = (s.qSeq || 0) + 1;\nconst id = 'Q' + String(s.qSeq).padStart(3, '0');\ns.quota[id] = { id, service, limit, window: win, added: new Date(Date.now() + 19800000).toISOString(), retired: '' };\nreturn [{ json: { ok: true, id, service, limit, window: win, note: 'log usage with POST /quota-use {service, used}; daily 6 PM IST sweep' } }];"
+      },
+      "id": "f5fb5a09-69b7-45dc-842b-36fd61d861be",
+      "name": "Add Watch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "1d11aff7-d66a-46bd-8e40-2febd18ad635",
+      "name": "Respond Watch",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "quota-use",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b338958d-cc43-4866-b2b4-e6cd602f7735",
+      "name": "POST /quota-use",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record usage so far this period: POST /quota-use {service, used}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.quota = s.quota || {}; s.usage = s.usage || {};\nconst key = String(b.service || '').trim();\nconst q = Object.values(s.quota).find(x => !x.retired && (x.id.toUpperCase() === key.toUpperCase() || x.service.toLowerCase() === key.toLowerCase()));\nif (!q) return [{ json: { ok: false, error: 'unknown service (add it first with /quota-add)' } }];\nconst used = Number(b.used);\nif (!(used >= 0)) return [{ json: { ok: false, error: 'used must be a number >= 0 (usage so far this period)' } }];\nconst today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\ns.usage[today + '|' + q.id] = Math.round(used * 100) / 100;\nif (Object.keys(s.usage).length > 1500) { for (const k of Object.keys(s.usage).slice(0, 400)) delete s.usage[k]; }\nreturn [{ json: { ok: true, service: q.service, used: s.usage[today + '|' + q.id], limit: q.limit, pct: Math.round(used / q.limit * 100) } }];"
+      },
+      "id": "0498dde4-4661-4323-9623-9f6e4d7d7027",
+      "name": "Record Usage",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "df0cbc54-3285-4909-820c-cda8edb7ab5d",
+      "name": "Respond Usage",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 12 * * *"
+            }
+          ]
+        }
+      },
+      "id": "4bb4bd69-3a48-4bf4-a28e-4bd68028b973",
+      "name": "Daily 6 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 6 PM IST: usage near limits + end-of-period projections.\nconst s = $getWorkflowStaticData('global');\ns.quota = s.quota || {}; s.usage = s.usage || {};\nconst now = new Date(Date.now() + 19800000);\nconst today = now.toISOString().slice(0, 10);\nconst crit = [], warn = [], pace = [];\nfor (const q of Object.values(s.quota)) {\n  if (q.retired) continue;\n  const used = s.usage[today + '|' + q.id];\n  if (used === undefined || !used) continue;\n  const pct = used / q.limit;\n  let frac;\n  if (q.window === 'month') {\n    const dim = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();\n    frac = now.getUTCDate() / dim;\n  } else {\n    frac = (now.getUTCHours() + now.getUTCMinutes() / 60) / 24;\n  }\n  frac = Math.max(frac, 0.02);\n  const project = Math.round(used / frac);\n  const rec = { q: q, used: used, pct: Math.round(pct * 100), project: project };\n  if (pct >= 0.9) crit.push(rec);\n  else if (pct >= 0.8) warn.push(rec);\n  else if (project >= q.limit) pace.push(rec);\n}\nif (!crit.length && !warn.length && !pace.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst n = x => Number(x).toLocaleString('en-IN');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Quota watch, ' + today + '</h2>';\nif (crit.length) html += '<h3 style=\"color:#c5221f;\">90%+ consumed (' + crit.length + ')</h3>' + crit.map(r =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(r.q.service) + '</b> &ndash; ' + n(r.used) + ' / ' + n(r.q.limit) + ' (' + r.pct + '%) [' + r.q.window + 'ly window], ref ' + r.q.id + '</p>').join('');\nif (warn.length) html += '<h3 style=\"color:#b7791f;\">80-89% consumed (' + warn.length + ')</h3>' + warn.map(r =>\n  '<p style=\"margin:6px 0;\"><b>' + esc(r.q.service) + '</b> &ndash; ' + n(r.used) + ' / ' + n(r.q.limit) + ' (' + r.pct + '%)</p>').join('');\nif (pace.length) html += '<p style=\"color:#1a73e8;\">On pace to exceed the limit by period end: ' + pace.map(r => esc(r.q.service) + ' (projected ' + n(r.project) + ' vs ' + n(r.q.limit) + ')').join(', ') + '</p>';\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Usage: POST /quota-use {service, used}.</p></div>';\nreturn [{ json: { send: true, crit: crit.length, warn: warn.length,\n  subject: 'Quota: ' + crit.length + ' at 90%+, ' + warn.length + ' at 80%+ (' + today + ')', html } }];"
+      },
+      "id": "3ed5cf13-1b09-47cc-8982-ea0621e6ad25",
+      "name": "Quota Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b5b4ae56-32b4-4ff5-8497-83f1b2f9855c",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d7705daf-3d9b-46bf-8c42-5bde7114696c",
+      "name": "Near Limits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "f25c829d-681d-4215-aaf0-684821ecafc8",
+      "name": "Send Quota Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "fe6f7be2-83b1-4cf5-9447-e8cc82f3ced4",
+      "name": "Monday 9 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 9 AM IST: weekly quota review with peaks and unused services.\nconst s = $getWorkflowStaticData('global');\ns.quota = s.quota || {}; s.usage = s.usage || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst dates = [];\nfor (let i = 1; i <= 7; i++) dates.push(new Date(now.getTime() - i * 86400000).toISOString().slice(0, 10));\nconst ranked = [], unused = [];\nfor (const q of Object.values(s.quota)) {\n  if (q.retired) continue;\n  const vals = dates.map(d => s.usage[d + '|' + q.id]).filter(v => v !== undefined);\n  if (!vals.length) { unused.push(q); continue; }\n  const peak = Math.max(...vals);\n  const avg = vals.reduce((t, x) => t + x, 0) / vals.length;\n  ranked.push({ q: q, peak: peak, avg: Math.round(avg), pctPeak: Math.round(peak / q.limit * 100), days: vals.length });\n}\nranked.sort((a, b) => b.pctPeak - a.pctPeak);\nconst n = x => Number(x).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly quota review, ' + t0 + '</h2>';\nif (ranked.length) html += '<h3 style=\"color:#1a73e8;\">Closest to their limits</h3><ul>' +\n  ranked.slice(0, 6).map(r => '<li>' + esc(r.q.service) + ' &ndash; peak ' + n(r.peak) + ' / ' + n(r.q.limit) + ' (<b>' + r.pctPeak + '%</b>), avg ' + n(r.avg) + '/day across ' + r.days + ' logged day(s), ref ' + r.q.id + '</li>').join('') + '</ul>';\nif (unused.length) html += '<p style=\"color:#b7791f;\"><b>No usage logged in 7 days:</b> ' + unused.map(q => esc(q.service) + ' (' + q.id + ')').join(', ') + ' &ndash; dead quota or missing logging?</p>';\nif (!ranked.length && !unused.length) html += '<p style=\"color:#5f6368;\">No services watched yet. POST /quota-add {service, limit, window}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, watched: ranked.length + unused.length,\n  subject: 'Weekly quota: ' + (ranked.length ? 'top at ' + ranked[0].pctPeak + '% (' + ranked[0].q.service + ')' : 'nothing logged') + (unused.length ? ', ' + unused.length + ' unused' : ''), html } }];"
+      },
+      "id": "541131ec-8f6c-46e0-876b-fe67825532bf",
+      "name": "Weekly Quota Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "013d0788-5361-4712-a57d-35e938b8b38f",
+      "name": "Send Weekly Quota",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /quota-add": {
+      "main": [
+        [
+          {
+            "node": "Add Watch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Watch": {
+      "main": [
+        [
+          {
+            "node": "Respond Watch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /quota-use": {
+      "main": [
+        [
+          {
+            "node": "Record Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Usage": {
+      "main": [
+        [
+          {
+            "node": "Respond Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 6 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Quota Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quota Sweep": {
+      "main": [
+        [
+          {
+            "node": "Near Limits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Near Limits?": {
+      "main": [
+        [
+          {
+            "node": "Send Quota Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 9 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Quota Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Quota Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Quota",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

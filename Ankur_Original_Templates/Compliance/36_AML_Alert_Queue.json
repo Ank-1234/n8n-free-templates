@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: AML Transaction Alert Queue",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aml-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2d929070-6071-4260-9900-aa17eb7c8858",
+      "name": "POST /aml-alert",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log an AML alert: POST /aml-alert {rule, customer, amount, currency?, txnRef?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst rule = String(b.rule || '').trim().slice(0, 60);\nconst customer = String(b.customer || '').trim().slice(0, 60);\nconst amount = Number(b.amount);\nif (!rule || !customer || !(amount >= 0)) return [{ json: { ok: false, error: 'send {\"rule\": \"structuring\", \"customer\": \"C-12\", \"amount\": 250000}' } }];\nconst s = $getWorkflowStaticData('global');\ns.aml = s.aml || {}; s.amlSeq = (s.amlSeq || 0) + 1;\nconst id = 'A' + String(s.amlSeq).padStart(4, '0');\nconst now = new Date(Date.now() + 19800000);\nconst severity = amount >= 1000000 ? 'high' : (amount >= 100000 ? 'medium' : 'low');\ns.aml[id] = { id, rule, customer, amount: Math.round(amount * 100) / 100, currency: String(b.currency || 'INR').slice(0, 4),\n  txnRef: String(b.txnRef || '').slice(0, 40), severity: severity, status: 'new', opened: now.toISOString(),\n  reviewDue: new Date(now.getTime() + 24 * 3600000).toISOString(), reviewed: '', outcome: '', note: '' };\nif (Object.keys(s.aml).length > 500) { for (const k of Object.keys(s.aml).slice(0, 100)) delete s.aml[k]; }\nreturn [{ json: { ok: true, id, severity, reviewDue: s.aml[id].reviewDue,\n  note: 'review within 24h; POST /aml-review {id, outcome: cleared|escalated|sar}' } }];"
+      },
+      "id": "ab1c81c5-b4ad-4ef9-8edf-34d77896fa67",
+      "name": "Log Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "9b413f8a-2498-48cd-b322-a0a166d72763",
+      "name": "Respond Alert",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aml-review",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "79656d76-fa4c-49ad-8695-c78d9809bf4c",
+      "name": "POST /aml-review",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Close an alert: POST /aml-review {id, outcome: cleared|escalated|sar, note?}\nconst OUTCOMES = ['cleared', 'escalated', 'sar'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.aml = s.aml || {};\nconst a = s.aml[String(b.id || '').trim().toUpperCase()];\nif (!a) return [{ json: { ok: false, error: 'unknown alert id' } }];\nconst outcome = String(b.outcome || '').toLowerCase().trim();\nif (!OUTCOMES.includes(outcome)) return [{ json: { ok: false, error: 'outcome must be one of: ' + OUTCOMES.join(', ') } }];\nif (a.status !== 'new') return [{ json: { ok: false, error: 'already closed as ' + a.outcome } }];\na.status = 'closed';\na.outcome = outcome;\na.reviewed = new Date(Date.now() + 19800000).toISOString();\nif (b.note) a.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: a.id, outcome: outcome, reviewed: a.reviewed.slice(0, 16).replace('T', ' ') + ' IST' } }];"
+      },
+      "id": "f673734a-e2df-4534-a21b-06b4bd001794",
+      "name": "Close Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "e89213a1-1e7f-4ecf-be67-42b521e5b037",
+      "name": "Respond Review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 5 * * *"
+            }
+          ]
+        }
+      },
+      "id": "dcd7a0dd-c8d6-4e30-9498-83051b5ee706",
+      "name": "Daily 10:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 10:30 AM IST: review clocks due in 3h or overdue + open 48h+ backlog.\nconst s = $getWorkflowStaticData('global');\ns.aml = s.aml || {};\nconst now = new Date(Date.now() + 19800000);\nconst due = [], backlog = [];\nfor (const a of Object.values(s.aml)) {\n  if (a.status !== 'new') continue;\n  const hrsLeft = (new Date(a.reviewDue) - now) / 3600000;\n  if (hrsLeft <= 3) due.push({ a: a, hrsLeft: hrsLeft, overdue: hrsLeft < 0 });\n  else if ((now - new Date(a.opened)) / 3600000 > 48) backlog.push(a);\n}\nif (!due.length && !backlog.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">AML queue, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (due.length) html += '<h3 style=\"color:#c5221f;\">24h review clock at risk (' + due.length + ')</h3>' + due.map(e =>\n  '<p style=\"margin:6px 0;\">ref ' + e.a.id + ' &ndash; <b>' + esc(e.a.rule) + '</b> on ' + esc(e.a.customer) + ', ' + money(e.a.amount) + ' ' + esc(e.a.currency) +\n  ' [' + e.a.severity + ']' + (e.overdue ? ' <span style=\"color:#c5221f;\">OVERDUE by ' + Math.abs(Math.round(e.hrsLeft)) + 'h</span>' : ', ' + Math.round(e.hrsLeft) + 'h left') + '</p>').join('');\nif (backlog.length) html += '<h3 style=\"color:#b7791f;\">Open 48h+ (' + backlog.length + ')</h3>' + backlog.map(a =>\n  '<p style=\"margin:6px 0;\">ref ' + a.id + ' &ndash; ' + esc(a.rule) + ' on ' + esc(a.customer) + ', ' + money(a.amount) + ', opened ' + a.opened.slice(0, 16).replace('T', ' ') + ' IST</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Close: POST /aml-review {id, outcome: cleared|escalated|sar}.</p></div>';\nreturn [{ json: { send: true, due: due.length, backlog: backlog.length,\n  subject: 'AML: ' + due.length + ' review clock' + (due.length === 1 ? '' : 's') + ' due, ' + backlog.length + ' open 48h+', html } }];"
+      },
+      "id": "33c0aee6-eabd-4731-887a-b497a395a659",
+      "name": "Clock Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "03570424-9433-4f38-a1c6-0b708e0cc7d7",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e4a77139-139c-4ab8-ba78-f58a154c91ef",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "16420330-7af0-4e0d-a1c3-86b5acd94e9b",
+      "name": "Send AML Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "37b04a26-aa75-4280-894d-4b817663b728",
+      "name": "Friday 4 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 4 PM IST: weekly AML review with false-positive rate and review SLA.\nconst s = $getWorkflowStaticData('global');\ns.aml = s.aml || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst week = Object.values(s.aml).filter(a => a.opened >= weekAgo);\nconst byRule = {};\nfor (const a of week) byRule[a.rule] = (byRule[a.rule] || 0) + 1;\nconst closed = week.filter(a => a.status === 'closed');\nconst outcomes = { cleared: 0, escalated: 0, sar: 0 };\nfor (const a of closed) outcomes[a.outcome]++;\nconst fpRate = closed.length ? Math.round(outcomes.cleared / closed.length * 100) : null;\nconst hrs = closed.map(a => (new Date(a.reviewed) - new Date(a.opened)) / 3600000);\nconst avgReview = hrs.length ? Math.round(hrs.reduce((t, x) => t + x, 0) / hrs.length) : null;\nconst open = Object.values(s.aml).filter(a => a.status === 'new');\nconst oldest = open.length ? Math.max(...open.map(a => Math.floor((now - new Date(a.opened)) / 3600000))) : null;\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly AML review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + week.length + ' alerts &middot; ' + open.length + ' still open' + (oldest !== null && oldest > 48 ? ' (oldest ' + oldest + 'h)' : '') +\n  (fpRate !== null ? ' &middot; false-positive rate <b>' + fpRate + '%</b> (' + outcomes.cleared + ' cleared / ' + closed.length + ' closed)' : '') +\n  (avgReview !== null ? ' &middot; avg time to review <b>' + avgReview + ' h</b>' : '') + '</p>' +\n  '<p style=\"color:#5f6368;\">Outcomes: ' + outcomes.cleared + ' cleared &middot; ' + outcomes.escalated + ' escalated &middot; ' + outcomes.sar + ' SAR</p>';\nif (Object.keys(byRule).length) html += '<h3 style=\"color:#1a73e8;\">Alerts by rule</h3><p>' +\n  Object.entries(byRule).sort((a, b) => b[1] - a[1]).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>';\nif (!week.length) html += '<p style=\"color:#188038;\">No AML alerts logged this week.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, alerts: week.length, open: open.length,\n  subject: 'Weekly AML: ' + week.length + ' alerts, ' + open.length + ' open' + (fpRate !== null ? ', FP ' + fpRate + '%' : ''), html } }];"
+      },
+      "id": "5af58b90-05f5-42b3-83b8-8dedaa885bd8",
+      "name": "Weekly AML Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "8ec9d70a-4f21-49e8-8a3a-6297d261464f",
+      "name": "Send Weekly AML",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /aml-alert": {
+      "main": [
+        [
+          {
+            "node": "Log Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Alert": {
+      "main": [
+        [
+          {
+            "node": "Respond Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /aml-review": {
+      "main": [
+        [
+          {
+            "node": "Close Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Alert": {
+      "main": [
+        [
+          {
+            "node": "Respond Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 10:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Clock Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clock Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send AML Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 4 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly AML Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly AML Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly AML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

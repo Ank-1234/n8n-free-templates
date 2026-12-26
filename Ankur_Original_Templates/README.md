@@ -187,3 +187,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [34 Cap Table & ESOP Vesting Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/34_Cap_Table_Vesting_Tracker.json)
 [35 Fundraising Pipeline Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/35_Fundraising_Pipeline_Tracker.json)
+
+# Continuing daily additions (26 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 36 | AML Transaction Alert Queue | POST /aml-alert logs a transaction-monitoring alert with auto severity (>=10L high, >=1L medium); POST /aml-review closes it cleared/escalated/sar | Every alert gets a 24h review clock, daily 10:30 AM IST sweep flags clocks due in 3h or overdue plus 48h+ open backlog, Friday 4 PM IST weekly review with alerts by rule, outcome split, false-positive rate, avg time-to-review and oldest open age |
+| 37 | API Quota & Rate-Limit Watch | POST /quota-add registers an API with a per-day or per-month limit; POST /quota-use records usage so far this period | Daily 6 PM IST sweep: 90%+ red, 80-89% amber, plus pace projection (usage / elapsed window fraction) for services on track to exceed before the period ends, Monday 9 AM IST weekly review ranking services by peak-of-week percent with unused-7-days flags |
+
+[36 AML Transaction Alert Queue](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/36_AML_Alert_Queue.json)
+[37 API Quota & Rate-Limit Watch](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/DevOps/37_API_Quota_Watch.json)
