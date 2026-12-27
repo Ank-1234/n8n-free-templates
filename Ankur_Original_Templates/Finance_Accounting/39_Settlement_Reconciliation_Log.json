@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Settlement Reconciliation Log",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "settle-expected",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d49325cb-cfd4-44af-ae1c-464f40acd0cd",
+      "name": "POST /settle-expected",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record an expected settlement: POST /settle-expected {gateway, batchDate, amount, fees?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst gateway = String(b.gateway || '').trim().slice(0, 30);\nconst batchDate = /^\\d{4}-\\d{2}-\\d{2}/.test(b.batchDate || '') ? b.batchDate.slice(0, 10) : '';\nconst amount = Number(b.amount);\nconst fees = Number(b.fees) >= 0 ? Number(b.fees) : 0;\nif (!gateway || !batchDate || !(amount > 0)) return [{ json: { ok: false, error: 'send {\"gateway\": \"razorpay\", \"batchDate\": \"2026-12-24\", \"amount\": 150000, \"fees\": 3500}' } }];\nconst s = $getWorkflowStaticData('global');\ns.settle = s.settle || {};\nconst key = gateway.toLowerCase() + '|' + batchDate;\nif (s.settle[key]) return [{ json: { ok: false, error: 'already logged for ' + gateway + ' on ' + batchDate } }];\ns.settleSeq = (s.settleSeq || 0) + 1;\nconst id = 'T' + String(s.settleSeq).padStart(4, '0');\ns.settle[key] = { id, gateway, batchDate, amount: amount, fees: fees, expected: Math.round((amount - fees) * 100) / 100,\n  posted: null, postedAmount: null, delta: null, mismatch: false, orphan: false, logged: new Date(Date.now() + 19800000).toISOString() };\nif (Object.keys(s.settle).length > 500) { for (const k of Object.keys(s.settle).slice(0, 120)) delete s.settle[k]; }\nreturn [{ json: { ok: true, id, gateway, batchDate, net: s.settle[key].expected,\n  note: 'when money lands: POST /settle-posted {gateway, batchDate, amount}' } }];"
+      },
+      "id": "24358387-207c-4c1e-9ac2-c83cefdb9d94",
+      "name": "Log Expected",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "85a43b9b-17c7-40c4-84c1-71515d1338f4",
+      "name": "Respond Expected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "settle-posted",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "16070685-cc2d-44cb-8d0e-b95fa48cd4f9",
+      "name": "POST /settle-posted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record money landing: POST /settle-posted {gateway, batchDate, amount}\nconst b = $input.first().json.body || $input.first().json || {};\nconst gateway = String(b.gateway || '').trim().slice(0, 30);\nconst batchDate = /^\\d{4}-\\d{2}-\\d{2}/.test(b.batchDate || '') ? b.batchDate.slice(0, 10) : '';\nconst amount = Number(b.amount);\nif (!gateway || !batchDate || !(amount >= 0)) return [{ json: { ok: false, error: 'send {\"gateway\": \"razorpay\", \"batchDate\": \"2026-12-24\", \"amount\": 146500}' } }];\nconst s = $getWorkflowStaticData('global');\ns.settle = s.settle || {};\nconst key = gateway.toLowerCase() + '|' + batchDate;\nconst now = new Date(Date.now() + 19800000).toISOString();\nconst rec = s.settle[key];\nif (rec && rec.orphan) {\n  rec.amount = amount; rec.fees = Number(b.fees) >= 0 ? Number(b.fees) : 0; rec.expected = Math.round((rec.amount - rec.fees) * 100) / 100;\n  rec.orphan = false; rec.posted = rec.posted || now; rec.postedAmount = rec.postedAmount || amount;\n  rec.delta = Math.round((rec.postedAmount - rec.expected) * 100) / 100;\n  rec.mismatch = Math.abs(rec.delta) > 1;\n  return [{ json: { ok: true, id: rec.id, matched: 'orphan-now-matched', delta: rec.delta, mismatch: rec.mismatch } }];\n}\nif (rec && rec.posted !== null) return [{ json: { ok: false, error: 'already posted on ' + rec.posted.slice(0, 10) } }];\nif (rec) {\n  rec.posted = now; rec.postedAmount = amount;\n  rec.delta = Math.round((amount - rec.expected) * 100) / 100;\n  rec.mismatch = Math.abs(rec.delta) > 1;\n  return [{ json: { ok: true, id: rec.id, matched: true, expected: rec.expected, posted: amount, delta: rec.delta,\n    mismatch: rec.mismatch, flag: rec.mismatch ? 'net differs from posted by ' + rec.delta : '' } }];\n}\ns.settleSeq = (s.settleSeq || 0) + 1;\nconst id = 'T' + String(s.settleSeq).padStart(4, '0');\ns.settle[key] = { id, gateway, batchDate, amount: amount, fees: 0, expected: null, posted: now, postedAmount: amount,\n  delta: null, mismatch: false, orphan: true, logged: now };\nreturn [{ json: { ok: true, id, matched: false, orphan: true,\n  note: 'no expected settlement logged for that gateway+date; logged as orphan, log it with /settle-expected to attach' } }];"
+      },
+      "id": "3d75a8af-aa36-468c-8ba2-e3bd98e97d56",
+      "name": "Post Settlement",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "e3f061a9-4103-47c6-9eb5-8b50f1aaaf12",
+      "name": "Respond Posted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "15ab9238-ceca-4575-9d85-e5581b6cd7e5",
+      "name": "Daily 9:45 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9:45 AM IST: expected settlements still unposted 2+ days after batch date.\nconst s = $getWorkflowStaticData('global');\ns.settle = s.settle || {};\nconst now = new Date(Date.now() + 19800000);\nconst late = [];\nfor (const r of Object.values(s.settle)) {\n  if (r.orphan || r.expected === null || r.posted !== null) continue;\n  const daysLate = Math.floor((now - new Date(r.batchDate + 'T00:00:00+05:30')) / 86400000) - 2;\n  if (daysLate >= 0) late.push({ r: r, daysLate: daysLate });\n}\nif (!late.length) return [{ json: { send: false } }];\nlate.sort((a, b) => b.daysLate - a.daysLate);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#c5221f;\">Settlements late past T+2, ' + now.toISOString().slice(0, 10) + '</h2>' +\n  late.map(e => '<p style=\"margin:6px 0;\">ref ' + e.r.id + ' &ndash; <b>' + esc(e.r.gateway) + '</b> batch ' + e.r.batchDate + ', expected <b>' + money(e.r.expected) + '</b> net, ' + e.daysLate + ' day(s) late</p>').join('') +\n  '<p style=\"color:#5f6368;font-size:12px;\">When money lands: POST /settle-posted {gateway, batchDate, amount}.</p></div>';\nreturn [{ json: { send: true, late: late.length,\n  subject: 'Settlements: ' + late.length + ' late past T+2 (' + money(late.reduce((t, e) => t + e.r.expected, 0)) + ' net)', html } }];"
+      },
+      "id": "3bc21d10-2232-4ffa-95bb-14472e0c3769",
+      "name": "Late Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ee149bdd-2186-43b8-a7c6-ef00fe505bf5",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ce3aa5f8-410b-4583-b3c5-247d34a45ba7",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "9afb35b8-244d-4170-8a6d-6029666a5427",
+      "name": "Send Late Notice",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 11 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "9fd837fc-39f0-4c0e-96cc-fe37a5616990",
+      "name": "Friday 4:30 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 4:30 PM IST: weekly reconciliation review.\nconst s = $getWorkflowStaticData('global');\ns.settle = s.settle || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst recs = Object.values(s.settle);\nconst matched = recs.filter(r => !r.orphan && r.expected !== null && r.posted !== null);\nconst orphans = recs.filter(r => r.orphan);\nconst lateOpen = recs.filter(r => !r.orphan && r.expected !== null && r.posted === null &&\n  Math.floor((now - new Date(r.batchDate + 'T00:00:00+05:30')) / 86400000) > 2);\nconst mismatches = matched.filter(r => r.mismatch);\nconst sum = (arr, f) => arr.reduce((t, r) => t + (f(r) || 0), 0);\nconst totalExpected = sum(matched, r => r.expected);\nconst totalPosted = sum(matched, r => r.postedAmount);\nconst totalFees = sum(recs.filter(r => !r.orphan), r => r.fees);\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly settlement reconciliation, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">Matched ' + matched.length + ' &middot; orphans ' + orphans.length + ' &middot; late open ' + lateOpen.length + ' &middot; mismatches <b>' + mismatches.length + '</b></p>' +\n  '<p>Expected net <b>' + money(totalExpected) + '</b> vs posted <b>' + money(totalPosted) + '</b> (delta ' + money(totalPosted - totalExpected) + ') &middot; gateway fees booked ' + money(totalFees) + '</p>';\nif (mismatches.length) html += '<h3 style=\"color:#c5221f;\">Mismatched settlements</h3><ul>' +\n  mismatches.map(r => '<li>ref ' + r.id + ' &ndash; ' + esc(r.gateway) + ' batch ' + r.batchDate + ', delta ' + money(r.delta) + '</li>').join('') + '</ul>';\nif (orphans.length) html += '<p style=\"color:#b7791f;\">Orphans (money landed with no expected batch logged): ' + orphans.map(r => esc(r.gateway) + ' ' + r.batchDate + ' (' + r.id + ')').join(', ') + '</p>';\nif (!recs.length) html += '<p style=\"color:#5f6368;\">Nothing logged yet. POST /settle-expected {gateway, batchDate, amount, fees}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, matched: matched.length, mismatches: mismatches.length,\n  subject: 'Weekly settlements: ' + matched.length + ' matched, ' + mismatches.length + ' mismatched, ' + lateOpen.length + ' late open', html } }];"
+      },
+      "id": "17220d0d-8e7c-4974-b3b4-9ec7c4f26d2a",
+      "name": "Weekly Recon Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "7a8b02ef-123f-4bb7-a1da-dd66cbb33987",
+      "name": "Send Weekly Recon",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /settle-expected": {
+      "main": [
+        [
+          {
+            "node": "Log Expected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Expected": {
+      "main": [
+        [
+          {
+            "node": "Respond Expected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /settle-posted": {
+      "main": [
+        [
+          {
+            "node": "Post Settlement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Settlement": {
+      "main": [
+        [
+          {
+            "node": "Respond Posted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9:45 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Late Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Late Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Late Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 4:30 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Recon Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Recon Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Recon",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

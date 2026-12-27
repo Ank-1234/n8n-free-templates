@@ -197,3 +197,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [36 AML Transaction Alert Queue](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/36_AML_Alert_Queue.json)
 [37 API Quota & Rate-Limit Watch](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/DevOps/37_API_Quota_Watch.json)
+
+# Continuing daily additions (27 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 38 | Privacy Request (DSAR) Tracker | POST /privacy-request logs access/deletion/correction/optout requests with a 30-day response clock; POST /privacy-close closes them fulfilled/rejected/withdrawn | Daily 11 AM IST sweep flags clocks due within 3 days and overdue, Friday 5 PM IST weekly review with requests by type, outcome split, average close time and open-breach count |
+| 39 | Settlement Reconciliation Log | POST /settle-expected logs a gateway batch (amount, fees, net); POST /settle-posted records money landing, matches by gateway+date and flags net deltas over Rs 1; money with no expected batch logs as an orphan and attaches when the expected batch arrives later | Daily 9:45 AM IST sweep lists settlements still unposted past T+2 with the net value at risk, Friday 4:30 PM IST weekly review with matched/orphan/late counts, expected vs posted totals, fees booked and the mismatch list |
+
+[38 Privacy Request (DSAR) Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/38_Privacy_DSAR_Tracker.json)
+[39 Settlement Reconciliation Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/39_Settlement_Reconciliation_Log.json)
