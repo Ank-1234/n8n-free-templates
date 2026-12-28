@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Access Review Roster",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "access-grant",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "751ea22a-9632-487c-9d5f-81ed77ed2c99",
+      "name": "POST /access-grant",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Grant access: POST /access-grant {person, system, role?, expires?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst person = String(b.person || '').trim().slice(0, 60);\nconst system = String(b.system || '').trim().slice(0, 40);\nconst role = String(b.role || '').slice(0, 30);\nif (!person || !system) return [{ json: { ok: false, error: 'send {\"person\": \"priya\", \"system\": \"aws-console\", \"role\": \"readonly\", \"expires\": \"2027-03-31\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.access = s.access || {};\nconst dupe = Object.values(s.access).find(g => !g.revoked && g.person.toLowerCase() === person.toLowerCase() && g.system.toLowerCase() === system.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: person + ' already has active access to ' + dupe.system + ' as ' + dupe.id } }];\ns.xSeq = (s.xSeq || 0) + 1;\nconst id = 'X' + String(s.xSeq).padStart(3, '0');\nconst expires = /^\\d{4}-\\d{2}-\\d{2}/.test(b.expires || '') ? b.expires.slice(0, 10) + 'T23:59:59+05:30' : '';\ns.access[id] = { id, person, system, role: role, granted: new Date(Date.now() + 19800000).toISOString(), expires: expires, revoked: '', note: '' };\nif (Object.keys(s.access).length > 400) { for (const k of Object.keys(s.access).slice(0, 80)) delete s.access[k]; }\nreturn [{ json: { ok: true, id, person, system, role: role, expires: expires ? expires.slice(0, 10) : 'no expiry (flagged in quarterly review)' } }];"
+      },
+      "id": "e016a7b0-d802-4d8c-9d2b-6b798642da50",
+      "name": "Grant Access",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "731aa714-1188-46b3-aafd-b311aea8ed83",
+      "name": "Respond Grant",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "access-revoke",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1ca7b3a1-3498-4412-b21e-94ff93de3cc9",
+      "name": "POST /access-revoke",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Revoke access: POST /access-revoke {id, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.access = s.access || {};\nconst g = s.access[String(b.id || '').trim().toUpperCase()];\nif (!g) return [{ json: { ok: false, error: 'unknown grant id' } }];\nif (g.revoked) return [{ json: { ok: false, error: 'already revoked on ' + g.revoked.slice(0, 10) } }];\ng.revoked = new Date(Date.now() + 19800000).toISOString();\nif (b.note) g.note = String(b.note).slice(0, 120);\nreturn [{ json: { ok: true, id: g.id, person: g.person, system: g.system, revoked: g.revoked.slice(0, 10) } }];"
+      },
+      "id": "a85e05f3-64d9-48f3-a10a-268a3edcaabc",
+      "name": "Revoke Access",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "79b28488-ef13-4830-a813-694366dc859d",
+      "name": "Respond Revoke",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "20 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "d91a86da-50ee-484f-816f-18f0128c630f",
+      "name": "Daily 9:20 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 9:20 AM IST: grants expiring within 7 days or expired but still active.\nconst s = $getWorkflowStaticData('global');\ns.access = s.access || {};\nconst now = new Date(Date.now() + 19800000);\nconst expiring = [], expired = [];\nfor (const g of Object.values(s.access)) {\n  if (g.revoked || !g.expires) continue;\n  const msLeft = new Date(g.expires) - now;\n  if (msLeft < 0) expired.push(g);\n  else if (msLeft <= 7 * 86400000) expiring.push({ g: g, daysLeft: Math.ceil(msLeft / 86400000) });\n}\nif (!expiring.length && !expired.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Access expiry check, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (expired.length) html += '<h3 style=\"color:#c5221f;\">Expired but still active (' + expired.length + ')</h3>' + expired.map(g =>\n  '<p style=\"margin:6px 0;\">ref ' + g.id + ' &ndash; <b>' + esc(g.person) + '</b> on ' + esc(g.system) + ', expired ' + g.expires.slice(0, 10) + '</p>').join('');\nif (expiring.length) html += '<h3 style=\"color:#b7791f;\">Expiring within 7 days (' + expiring.length + ')</h3>' + expiring.map(e =>\n  '<p style=\"margin:6px 0;\">ref ' + e.g.id + ' &ndash; ' + esc(e.g.person) + ' on ' + esc(e.g.system) + ', ' + e.daysLeft + ' day(s) left (expires ' + e.g.expires.slice(0, 10) + ')</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Revoke: POST /access-revoke {id}; renew by revoking and granting again with a new date.</p></div>';\nreturn [{ json: { send: true, expiring: expiring.length, expired: expired.length,\n  subject: 'Access: ' + expired.length + ' expired-active, ' + expiring.length + ' expiring in 7 days', html } }];"
+      },
+      "id": "bb2ff0bc-4d58-4766-a991-c4d73a21b7be",
+      "name": "Expiry Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aac8ec00-bd94-4632-9ce5-1eb2da1a58b2",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "50352fb3-65a1-4709-b38e-0540d1f71d3d",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "be18654b-564c-47c9-b1b3-73e09355deef",
+      "name": "Send Expiry Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 7 1 1,4,7,10 *"
+            }
+          ]
+        }
+      },
+      "id": "929f908a-c897-4787-8e90-a5e874dad41b",
+      "name": "Quarterly 12:30 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Quarterly access review (1st of Jan/Apr/Jul/Oct, 12:30 PM IST).\nconst s = $getWorkflowStaticData('global');\ns.access = s.access || {};\nconst now = new Date(Date.now() + 19800000);\nconst active = Object.values(s.access).filter(g => !g.revoked);\nconst perPerson = {}, perSystem = {};\nfor (const g of active) {\n  perPerson[g.person] = (perPerson[g.person] || 0) + 1;\n  perSystem[g.system] = (perSystem[g.system] || 0) + 1;\n}\nconst creep = Object.entries(perPerson).filter(e => e[1] >= 5).sort((a, b) => b[1] - a[1]);\nconst expiring = active.filter(g => g.expires && new Date(g.expires) - now <= 30 * 86400000);\nconst expiredOpen = active.filter(g => g.expires && new Date(g.expires) < now);\nconst stale = active.filter(g => !g.expires && (now - new Date(g.granted)) > 90 * 86400000);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Quarterly access review, ' + now.toISOString().slice(0, 10) + '</h2>' +\n  '<p style=\"font-size:15px;\"><b>' + active.length + '</b> active grants across <b>' + Object.keys(perSystem).length + '</b> systems</p>';\nif (creep.length) html += '<h3 style=\"color:#c5221f;\">Privilege creep (5+ systems)</h3><ul>' +\n  creep.map(e => '<li>' + esc(e[0]) + ' &ndash; ' + e[1] + ' systems</li>').join('') + '</ul>';\nif (expiredOpen.length) html += '<p style=\"color:#c5221f;\"><b>Expired but still active:</b> ' + expiredOpen.map(g => esc(g.person) + ' on ' + esc(g.system) + ' (' + g.id + ')').join(', ') + '</p>';\nif (expiring.length) html += '<p style=\"color:#b7791f;\">Expiring within 30 days: ' + expiring.length + ' grant(s)</p>';\nif (stale.length) html += '<p style=\"color:#1a73e8;\">No-expiry grants older than 90 days: ' + stale.length + ' &ndash; confirm they still need access or set an expiry</p>';\nconst topSystems = Object.entries(perSystem).sort((a, b) => b[1] - a[1]).slice(0, 6);\nif (topSystems.length) html += '<p style=\"color:#5f6368;\">Top systems: ' + topSystems.map(e => esc(e[0]) + ' (' + e[1] + ')').join(' &middot; ') + '</p>';\nif (!active.length) html += '<p style=\"color:#188038;\">No active grants. POST /access-grant {person, system, role, expires}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, grants: active.length,\n  subject: 'Quarterly access review: ' + active.length + ' grants, ' + creep.length + ' creep flag(s), ' + expiredOpen.length + ' expired-active', html } }];"
+      },
+      "id": "9c0a3263-635b-4b42-984a-46e2dde9bdcc",
+      "name": "Quarterly Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "2b03b2c5-b6dd-48f7-9b50-079332781843",
+      "name": "Send Quarterly Review",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /access-grant": {
+      "main": [
+        [
+          {
+            "node": "Grant Access",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Grant Access": {
+      "main": [
+        [
+          {
+            "node": "Respond Grant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /access-revoke": {
+      "main": [
+        [
+          {
+            "node": "Revoke Access",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revoke Access": {
+      "main": [
+        [
+          {
+            "node": "Respond Revoke",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 9:20 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Expiry Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expiry Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Expiry Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quarterly 12:30 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Quarterly Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quarterly Review": {
+      "main": [
+        [
+          {
+            "node": "Send Quarterly Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

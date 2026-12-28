@@ -207,3 +207,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [38 Privacy Request (DSAR) Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/38_Privacy_DSAR_Tracker.json)
 [39 Settlement Reconciliation Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/39_Settlement_Reconciliation_Log.json)
+
+# Continuing daily additions (28 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 40 | Access Review Roster | POST /access-grant records who has access to which system (person+system unique, optional expiry); POST /access-revoke revokes | Daily 9:20 AM IST sweep flags grants expiring within 7 days and expired-but-still-active, quarterly review on the 1st of Jan/Apr/Jul/Oct 12:30 PM IST with privilege-creep flags (5+ systems per person), no-expiry grants older than 90 days, expiry waves and top-systems view |
+| 41 | Chargeback & Dispute Log | POST /dispute-add logs a chargeback with a 7-day response deadline (txnRef unique); POST /dispute-evidence marks evidence submitted; POST /dispute-resolve closes won/lost/withdrawn | Daily 10 AM IST sweep flags deadlines due within 24h or passed (with evidence status) plus disputes open 10+ days, Friday 3:30 PM IST weekly review with disputes by reason, win rate over won/lost, open disputed value, evidence-less count and average days to resolve |
+
+[40 Access Review Roster](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/40_Access_Review_Roster.json)
+[41 Chargeback & Dispute Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/41_Chargeback_Dispute_Log.json)

@@ -1,0 +1,415 @@
+{
+  "name": "Ankur Original: Chargeback & Dispute Log",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dispute-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3063cb1d-8e0e-450d-bad5-39502dcc4668",
+      "name": "POST /dispute-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a chargeback: POST /dispute-add {txnRef, customer, amount, reason?, gateway?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst txnRef = String(b.txnRef || '').trim().slice(0, 40);\nconst customer = String(b.customer || '').trim().slice(0, 60);\nconst amount = Number(b.amount);\nif (!txnRef || !customer || !(amount > 0)) return [{ json: { ok: false, error: 'send {\"txnRef\": \"pay_8812\", \"customer\": \"C-31\", \"amount\": 4999, \"reason\": \"fraudulent\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.disp = s.disp || {};\nconst dupe = Object.values(s.disp).find(d => !d.outcome && d.txnRef.toLowerCase() === txnRef.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: 'txnRef already disputed as ' + dupe.id } }];\ns.bSeq = (s.bSeq || 0) + 1;\nconst id = 'B' + String(s.bSeq).padStart(4, '0');\nconst now = new Date(Date.now() + 19800000);\ns.disp[id] = { id, txnRef, customer, amount: Math.round(amount * 100) / 100, reason: String(b.reason || 'unspecified').slice(0, 40),\n  gateway: String(b.gateway || '').slice(0, 30), status: 'open', opened: now.toISOString(),\n  respondBy: new Date(now.getTime() + 7 * 86400000).toISOString(), evidence: '', resolved: '', outcome: '', note: '' };\nif (Object.keys(s.disp).length > 400) { for (const k of Object.keys(s.disp).slice(0, 80)) delete s.disp[k]; }\nreturn [{ json: { ok: true, id, respondBy: s.disp[id].respondBy,\n  note: 'submit evidence with POST /dispute-evidence {id}; resolve with POST /dispute-resolve {id, outcome: won|lost|withdrawn}' } }];"
+      },
+      "id": "0c925b4c-71d5-4712-85fa-281c23813b2a",
+      "name": "Log Dispute",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "9591d48d-d4ff-4f13-bfaa-06a8895fbfa6",
+      "name": "Respond Dispute",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dispute-evidence",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "8911415a-abd7-40bf-a25a-305d264b1fe6",
+      "name": "POST /dispute-evidence",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark evidence submitted: POST /dispute-evidence {id, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.disp = s.disp || {};\nconst d = s.disp[String(b.id || '').trim().toUpperCase()];\nif (!d) return [{ json: { ok: false, error: 'unknown dispute id' } }];\nif (d.outcome) return [{ json: { ok: false, error: 'already ' + d.outcome } }];\nif (d.evidence) return [{ json: { ok: false, error: 'evidence already submitted on ' + d.evidence.slice(0, 10) } }];\nd.evidence = new Date(Date.now() + 19800000).toISOString();\nif (b.note) d.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: d.id, evidence: d.evidence.slice(0, 10), daysBeforeDeadline: Math.ceil((new Date(d.respondBy) - new Date(d.evidence)) / 86400000) } }];"
+      },
+      "id": "1090c2f0-e4c4-458e-858e-1aba31540d0f",
+      "name": "Mark Evidence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "9f2bb351-c3cf-4dd1-b378-df9e7f000fe1",
+      "name": "Respond Evidence",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dispute-resolve",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "216cfb2a-4fc2-4266-b445-455866a86fa0",
+      "name": "POST /dispute-resolve",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Resolve a dispute: POST /dispute-resolve {id, outcome: won|lost|withdrawn, note?}\nconst OUTCOMES = ['won', 'lost', 'withdrawn'];\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.disp = s.disp || {};\nconst d = s.disp[String(b.id || '').trim().toUpperCase()];\nif (!d) return [{ json: { ok: false, error: 'unknown dispute id' } }];\nconst outcome = String(b.outcome || '').toLowerCase().trim();\nif (!OUTCOMES.includes(outcome)) return [{ json: { ok: false, error: 'outcome must be one of: ' + OUTCOMES.join(', ') } }];\nif (d.outcome) return [{ json: { ok: false, error: 'already ' + d.outcome } }];\nd.outcome = outcome;\nd.resolved = new Date(Date.now() + 19800000).toISOString();\nif (b.note) d.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: d.id, outcome: outcome, amount: d.amount, daysOpen: Math.ceil((new Date(d.resolved) - new Date(d.opened)) / 86400000) } }];"
+      },
+      "id": "2f360e48-04e7-489c-9ac4-cf5a1c732339",
+      "name": "Resolve Dispute",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "ce953706-1ae7-4b98-9878-318e9cc047dc",
+      "name": "Respond Resolve",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "d20324b7-88b0-4367-bb57-ef85013d2f31",
+      "name": "Daily 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 10 AM IST: response deadlines due in 24h or overdue + open 10d+.\nconst s = $getWorkflowStaticData('global');\ns.disp = s.disp || {};\nconst now = new Date(Date.now() + 19800000);\nconst urgent = [], aging = [];\nfor (const d of Object.values(s.disp)) {\n  if (d.outcome) continue;\n  const msLeft = new Date(d.respondBy) - now;\n  if (msLeft <= 86400000) urgent.push({ d: d, overdue: msLeft < 0 });\n  else if ((now - new Date(d.opened)) / 86400000 > 10) aging.push(d);\n}\nif (!urgent.length && !aging.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Disputes, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (urgent.length) html += '<h3 style=\"color:#c5221f;\">Response deadline now (' + urgent.length + ')</h3>' + urgent.map(e =>\n  '<p style=\"margin:6px 0;\">ref ' + e.d.id + ' &ndash; <b>' + esc(e.d.txnRef) + '</b> (' + esc(e.d.customer) + '), ' + money(e.d.amount) + ' [' + esc(e.d.reason) + ']' +\n  (e.overdue ? ' <span style=\"color:#c5221f;\">deadline PASSED</span>' : ', due in ' + Math.round((new Date(e.d.respondBy) - now) / 3600000) + 'h') +\n  (e.d.evidence ? ', evidence in' : ', <b>no evidence yet</b>') + '</p>').join('');\nif (aging.length) html += '<h3 style=\"color:#b7791f;\">Open 10+ days (' + aging.length + ')</h3>' + aging.map(d =>\n  '<p style=\"margin:6px 0;\">ref ' + d.id + ' &ndash; ' + esc(d.txnRef) + ', ' + money(d.amount) + ', opened ' + d.opened.slice(0, 10) + '</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Evidence: POST /dispute-evidence {id}; resolve: POST /dispute-resolve {id, outcome}.</p></div>';\nreturn [{ json: { send: true, urgent: urgent.length, aging: aging.length,\n  subject: 'Disputes: ' + urgent.length + ' deadline now, ' + aging.length + ' open 10d+', html } }];"
+      },
+      "id": "3c1804f9-a3f6-4c6d-8c0c-f73020a80013",
+      "name": "Deadline Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c8589513-8d4c-4d8e-8b51-a44863dfa407",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "74a3f3a6-272a-4d16-8e25-5121b8a1e84d",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "3f2fdfdb-2c83-4806-b2cc-dda162bb9d3a",
+      "name": "Send Dispute Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        1020
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 10 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "1ca1d4e2-3a28-420a-bc4d-58fa8f22f7d0",
+      "name": "Friday 3:30 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 3:30 PM IST: weekly dispute review.\nconst s = $getWorkflowStaticData('global');\ns.disp = s.disp || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst week = Object.values(s.disp).filter(d => d.opened >= weekAgo);\nconst byReason = {};\nfor (const d of week) byReason[d.reason] = (byReason[d.reason] || 0) + 1;\nconst decided = Object.values(s.disp).filter(d => d.outcome && d.resolved >= weekAgo);\nconst outcomes = { won: 0, lost: 0, withdrawn: 0 };\nfor (const d of decided) outcomes[d.outcome]++;\nconst decidedWL = outcomes.won + outcomes.lost;\nconst winRate = decidedWL ? Math.round(outcomes.won / decidedWL * 100) : null;\nconst open = Object.values(s.disp).filter(d => !d.outcome);\nconst openAmt = open.reduce((t, d) => t + d.amount, 0);\nconst noEvidence = open.filter(d => !d.evidence).length;\nconst days = decided.map(d => (new Date(d.resolved) - new Date(d.opened)) / 86400000);\nconst avgDays = days.length ? Math.round(days.reduce((t, x) => t + x, 0) / days.length) : null;\nconst money = n => '\\u20B9' + Number(n).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly dispute review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + week.length + ' new disputes &middot; ' + open.length + ' open worth <b>' + money(openAmt) + '</b> (' + noEvidence + ' without evidence)' +\n  (winRate !== null ? ' &middot; win rate <b>' + winRate + '%</b> (' + outcomes.won + 'W/' + outcomes.lost + 'L' + (outcomes.withdrawn ? '/' + outcomes.withdrawn + ' withdrawn' : '') + ')' : '') +\n  (avgDays !== null ? ' &middot; avg resolve ' + avgDays + ' days' : '') + '</p>';\nif (Object.keys(byReason).length) html += '<p>' + Object.entries(byReason).sort((a, b) => b[1] - a[1]).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>';\nif (!week.length && !open.length) html += '<p style=\"color:#188038;\">No disputes this week and none open.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, open: open.length,\n  subject: 'Weekly disputes: ' + open.length + ' open (' + money(openAmt) + ')' + (winRate !== null ? ', win rate ' + winRate + '%' : ''), html } }];"
+      },
+      "id": "822acfa2-b79d-4d23-85a6-c23427de0d11",
+      "name": "Weekly Dispute Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "56ad5ef5-b7b7-4c51-9950-c65e9f023684",
+      "name": "Send Weekly Disputes",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1260
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /dispute-add": {
+      "main": [
+        [
+          {
+            "node": "Log Dispute",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Dispute": {
+      "main": [
+        [
+          {
+            "node": "Respond Dispute",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /dispute-evidence": {
+      "main": [
+        [
+          {
+            "node": "Mark Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Evidence": {
+      "main": [
+        [
+          {
+            "node": "Respond Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /dispute-resolve": {
+      "main": [
+        [
+          {
+            "node": "Resolve Dispute",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Dispute": {
+      "main": [
+        [
+          {
+            "node": "Respond Resolve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Deadline Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deadline Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Dispute Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 3:30 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Dispute Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Dispute Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Disputes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
