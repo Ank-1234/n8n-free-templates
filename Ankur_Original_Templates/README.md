@@ -217,3 +217,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [40 Access Review Roster](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/40_Access_Review_Roster.json)
 [41 Chargeback & Dispute Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/41_Chargeback_Dispute_Log.json)
+
+# Continuing daily additions (29 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 42 | KYC Verification Queue | POST /kyc-add enqueues a customer (basic/full tier, one active case per customer); POST /kyc-set moves it through submitted > docs_received > verified/rejected/resubmit with transition guards | Verified cases get a 365-day re-KYC due date and time-to-verified recorded, daily 10:15 AM IST sweep flags cases stuck 48h+ without a decision plus re-KYC due within 30 days or overdue, Friday 4 PM IST weekly review with queue by status, median TAT, rejection rate and oldest stuck age |
+| 43 | MRR Waterfall Tracker | POST /mrr-set records a customer's current MRR (0 = churned) and derives the movement automatically: new / expansion / contraction / churn with delta | Movement log drives a Friday 5:15 PM IST weekly waterfall (new, expansion, contraction, churn sums with counts, net movement, biggest wins/losses) and a monthly 1st 10:30 AM IST review with month-over-month net, growth percent and monthly churn rate against the stored baseline |
+
+[42 KYC Verification Queue](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/42_KYC_Verification_Queue.json)
+[43 MRR Waterfall Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/43_MRR_Waterfall_Tracker.json)

@@ -1,0 +1,238 @@
+{
+  "name": "Ankur Original: MRR Waterfall Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mrr-set",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d9cc3754-5bbe-4528-9c68-52b9c1be5e05",
+      "name": "POST /mrr-set",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record a customer's current MRR: POST /mrr-set {customer, mrr}\nconst b = $input.first().json.body || $input.first().json || {};\nconst customer = String(b.customer || '').trim().slice(0, 60);\nconst mrr = Number(b.mrr);\nif (!customer || !(mrr >= 0)) return [{ json: { ok: false, error: 'send {\"customer\": \"Acme\", \"mrr\": 25000} (mrr 0 = churned)' } }];\nconst s = $getWorkflowStaticData('global');\ns.mrr = s.mrr || {}; s.mrrLog = s.mrrLog || [];\nconst key = customer.toLowerCase();\nconst prev = s.mrr[key] ? s.mrr[key].mrr : null;\nif (prev === mrr) return [{ json: { ok: true, customer: customer, unchanged: true, mrr: mrr } }];\nlet movement;\nif (prev === null) movement = mrr > 0 ? 'new' : 'noop';\nelse if (prev > 0 && mrr === 0) movement = 'churn';\nelse if (mrr > prev) movement = 'expansion';\nelse movement = 'contraction';\nif (movement === 'noop') return [{ json: { ok: true, customer: customer, unchanged: true, mrr: 0 } }];\nconst delta = Math.round((mrr - (prev || 0)) * 100) / 100;\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.mrr[key] = { customer: customer, mrr: mrr, updated: nowISO };\ns.mrrLog.push({ at: nowISO, customer: customer, movement: movement, delta: delta, mrrAfter: mrr });\nif (s.mrrLog.length > 600) s.mrrLog = s.mrrLog.slice(-400);\nreturn [{ json: { ok: true, customer: customer, movement: movement, delta: delta, mrrAfter: mrr } }];"
+      },
+      "id": "83720d35-ddf0-46f3-90c2-aaeeac3062a7",
+      "name": "Record MRR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "0494c8ee-368c-42e0-bc67-7bd97e8a6ff7",
+      "name": "Respond MRR",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 11 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "588fcae5-6d69-4360-b4c9-c0447413e033",
+      "name": "Friday 5:15 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 5:15 PM IST: weekly MRR waterfall.\nconst s = $getWorkflowStaticData('global');\ns.mrr = s.mrr || {}; s.mrrLog = s.mrrLog || [];\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst moves = s.mrrLog.filter(e => new Date(e.at) >= weekAgo);\nconst sums = { new: 0, expansion: 0, contraction: 0, churn: 0 };\nconst counts = { new: 0, expansion: 0, contraction: 0, churn: 0 };\nlet net = 0;\nfor (const e of moves) { sums[e.movement] += Math.abs(e.delta); counts[e.movement]++; net += e.delta; }\nconst currentTotal = Object.values(s.mrr).reduce((t, c) => t + c.mrr, 0);\nconst money = n => '\\u20B9' + Number(Math.round(n)).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst top = (kind) => moves.filter(e => e.movement === kind).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0, 3);\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly MRR waterfall, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">Total MRR <b>' + money(currentTotal) + '</b> &middot; net this week <b style=\"color:' + (net >= 0 ? '#188038' : '#c5221f') + ';\">' + (net >= 0 ? '+' : '') + money(net) + '</b></p>' +\n  '<p>New ' + money(sums.new) + ' (' + counts.new + ') &middot; expansion +' + money(sums.expansion) + ' (' + counts.expansion + ') &middot; contraction -' + money(sums.contraction) + ' (' + counts.contraction + ') &middot; churn -' + money(sums.churn) + ' (' + counts.churn + ')</p>';\nconst gains = top('expansion'), losses = top('churn');\nif (gains.length) html += '<p style=\"color:#188038;\">Biggest wins: ' + gains.map(e => esc(e.customer) + ' +' + money(e.delta)).join(', ') + '</p>';\nif (losses.length) html += '<p style=\"color:#c5221f;\">Biggest losses: ' + losses.map(e => esc(e.customer) + ' ' + money(e.delta)).join(', ') + '</p>';\nif (!moves.length) html += '<p style=\"color:#5f6368;\">No MRR movements logged this week. POST /mrr-set {customer, mrr}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, moves: moves.length, net: net,\n  subject: 'Weekly MRR: ' + money(currentTotal) + ', net ' + (net >= 0 ? '+' : '') + money(net), html } }];"
+      },
+      "id": "4b6bd863-5320-4d62-9cab-bb1455045e21",
+      "name": "Weekly Waterfall",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "c1126166-565d-4a61-8332-efd423d9eb90",
+      "name": "Send Weekly MRR",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        560
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 5 1 * *"
+            }
+          ]
+        }
+      },
+      "id": "54cff3bd-b6a2-4dd6-959a-eed5ce9efb47",
+      "name": "Monthly 1st 10:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monthly 1st 10:30 AM IST: MRR month-over-month review with churn rate.\nconst s = $getWorkflowStaticData('global');\ns.mrr = s.mrr || {}; s.mrrLog = s.mrrLog || [];\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst monthAgo = new Date(now.getTime() - 30 * 86400000).toISOString();\nconst currentTotal = Object.values(s.mrr).reduce((t, c) => t + c.mrr, 0);\nconst prevTotal = s.mrrSnap ? s.mrrSnap.total : null;\nconst churned = s.mrrLog.filter(e => e.movement === 'churn' && new Date(e.at) >= monthAgo).reduce((t, e) => t + Math.abs(e.delta), 0);\nconst churnRate = prevTotal ? Math.round(churned / prevTotal * 1000) / 10 : null;\nconst netMoM = prevTotal === null ? null : Math.round((currentTotal - prevTotal) * 100) / 100;\nconst growth = prevTotal ? Math.round((currentTotal - prevTotal) / prevTotal * 1000) / 10 : null;\ns.mrrSnap = { total: currentTotal, at: now.toISOString() };\nconst money = n => '\\u20B9' + Number(Math.round(n)).toLocaleString('en-IN');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Monthly MRR review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">Total MRR <b>' + money(currentTotal) + '</b> across ' + Object.keys(s.mrr).length + ' subscriber(s)</p>';\nif (prevTotal !== null) html += '<p>vs last month: <b>' + (netMoM >= 0 ? '+' : '') + money(netMoM) + '</b> (' + (growth >= 0 ? '+' : '') + growth + '%) &middot; churned ' + money(churned) + ' &middot; monthly churn rate <b>' + churnRate + '%</b></p>';\nelse html += '<p style=\"color:#5f6368;\">First snapshot taken; next month shows movement and churn rate against this baseline.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, total: currentTotal, churnRate: churnRate,\n  subject: 'Monthly MRR: ' + money(currentTotal) + (growth !== null ? ' (' + (growth >= 0 ? '+' : '') + growth + '% MoM)' : '') + (churnRate !== null ? ', churn ' + churnRate + '%' : ''), html } }];"
+      },
+      "id": "3f3819ec-7184-49af-830e-d9896ddbf3a1",
+      "name": "Monthly MRR Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0f018a4c-faee-48ba-a599-cc1da066345c",
+      "name": "Send Monthly MRR",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        820
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /mrr-set": {
+      "main": [
+        [
+          {
+            "node": "Record MRR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record MRR": {
+      "main": [
+        [
+          {
+            "node": "Respond MRR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 5:15 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Waterfall",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Waterfall": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly MRR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly 1st 10:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Monthly MRR Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly MRR Review": {
+      "main": [
+        [
+          {
+            "node": "Send Monthly MRR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

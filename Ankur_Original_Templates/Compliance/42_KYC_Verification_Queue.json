@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: KYC Verification Queue",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kyc-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "446ad85d-6a71-47e4-a5a1-67157498d08e",
+      "name": "POST /kyc-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add a customer to the KYC queue: POST /kyc-add {customer, tier: basic|full, ref?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst customer = String(b.customer || '').trim().slice(0, 60);\nconst tier = ['basic', 'full'].includes(String(b.tier || 'basic').toLowerCase()) ? String(b.tier).toLowerCase() : 'basic';\nif (!customer) return [{ json: { ok: false, error: 'customer is required' } }];\nconst s = $getWorkflowStaticData('global');\ns.kyc = s.kyc || {};\nconst dupe = Object.values(s.kyc).find(k => !['verified', 'rejected'].includes(k.status) && k.customer.toLowerCase() === customer.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: customer + ' already in the queue as ' + dupe.id + ' (' + dupe.status + ')' } }];\ns.ySeq = (s.ySeq || 0) + 1;\nconst id = 'Y' + String(s.ySeq).padStart(4, '0');\nconst now = new Date(Date.now() + 19800000).toISOString();\ns.kyc[id] = { id, customer, tier, status: 'submitted', submitted: now, updated: now, verified: '', reKycDue: '', tatHours: null, note: '' };\nif (Object.keys(s.kyc).length > 400) { for (const k of Object.keys(s.kyc).slice(0, 80)) delete s.kyc[k]; }\nreturn [{ json: { ok: true, id, customer, tier, status: 'submitted',\n  note: 'flow: submitted > docs_received > verified|rejected|resubmit; POST /kyc-set {id, status}' } }];"
+      },
+      "id": "b7dd97cc-d04e-4ba6-a6c0-d5f07b91417e",
+      "name": "Enqueue Customer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "05b39a7c-ae7d-41d4-a489-86fa0b3afc08",
+      "name": "Respond Enqueue",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kyc-set",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9ab58a27-471c-48a8-ab8a-2103a6411f6c",
+      "name": "POST /kyc-set",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move a KYC case: POST /kyc-set {id, status: docs_received|verified|rejected|resubmit, note?}\nconst FLOW = { submitted: ['docs_received'], docs_received: ['verified', 'rejected', 'resubmit'], resubmit: ['docs_received'], verified: [], rejected: [] };\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.kyc = s.kyc || {};\nconst k = s.kyc[String(b.id || '').trim().toUpperCase()];\nif (!k) return [{ json: { ok: false, error: 'unknown case id' } }];\nconst status = String(b.status || '').toLowerCase().trim();\nif (!FLOW[k.status]) return [{ json: { ok: false, error: 'unknown current status' } }];\nif (!FLOW[k.status].includes(status)) return [{ json: { ok: false, error: 'cannot move from ' + k.status + ' to ' + status + '; allowed: ' + (FLOW[k.status].join(', ') || 'none (terminal)') } }];\nk.status = status;\nk.updated = new Date(Date.now() + 19800000).toISOString();\nif (status === 'verified') {\n  k.verified = k.updated;\n  k.reKycDue = new Date(new Date(k.updated).getTime() + 365 * 86400000).toISOString();\n  k.tatHours = Math.round((new Date(k.updated) - new Date(k.submitted)) / 360000) / 10;\n}\nif (b.note) k.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: k.id, customer: k.customer, status: status,\n  tatHours: k.tatHours, reKycDue: k.reKycDue ? k.reKycDue.slice(0, 10) : '' } }];"
+      },
+      "id": "8b528e86-99ba-4177-b2db-f482d4075d04",
+      "name": "Move Case",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "c4fd18a8-d334-414c-9112-4855960656e9",
+      "name": "Respond Case",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 4 * * *"
+            }
+          ]
+        }
+      },
+      "id": "f068f385-fa97-402b-a63c-bd2c4672443b",
+      "name": "Daily 10:15 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 10:15 AM IST: cases stuck 48h+ without a decision + re-KYC due or overdue.\nconst s = $getWorkflowStaticData('global');\ns.kyc = s.kyc || {};\nconst now = new Date(Date.now() + 19800000);\nconst stuck = [], reKyc = [];\nfor (const k of Object.values(s.kyc)) {\n  if (['submitted', 'docs_received', 'resubmit'].includes(k.status) && (now - new Date(k.submitted)) / 3600000 > 48) stuck.push(k);\n  if (k.status === 'verified' && k.reKycDue) {\n    const daysLeft = Math.ceil((new Date(k.reKycDue) - now) / 86400000);\n    if (daysLeft < 0) reKyc.push({ k: k, overdue: true, daysLeft: daysLeft });\n    else if (daysLeft <= 30) reKyc.push({ k: k, overdue: false, daysLeft: daysLeft });\n  }\n}\nif (!stuck.length && !reKyc.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">KYC queue, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (stuck.length) html += '<h3 style=\"color:#c5221f;\">No decision in 48h+ (' + stuck.length + ')</h3>' + stuck.map(k =>\n  '<p style=\"margin:6px 0;\">ref ' + k.id + ' &ndash; <b>' + esc(k.customer) + '</b> [' + k.tier + '] in ' + k.status + ' since ' + k.submitted.slice(0, 10) + '</p>').join('');\nif (reKyc.length) {\n  const over = reKyc.filter(e => e.overdue), soon = reKyc.filter(e => !e.overdue);\n  if (over.length) html += '<h3 style=\"color:#c5221f;\">Re-KYC overdue (' + over.length + ')</h3>' + over.map(e =>\n    '<p style=\"margin:6px 0;\">ref ' + e.k.id + ' &ndash; ' + esc(e.k.customer) + ', was due ' + e.k.reKycDue.slice(0, 10) + '</p>').join('');\n  if (soon.length) html += '<h3 style=\"color:#b7791f;\">Re-KYC due within 30 days (' + soon.length + ')</h3>' + soon.map(e =>\n    '<p style=\"margin:6px 0;\">ref ' + e.k.id + ' &ndash; ' + esc(e.k.customer) + ', due ' + e.k.reKycDue.slice(0, 10) + ' (' + e.daysLeft + ' days)</p>').join('');\n}\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Move: POST /kyc-set {id, status}.</p></div>';\nreturn [{ json: { send: true, stuck: stuck.length, reKyc: reKyc.length,\n  subject: 'KYC: ' + stuck.length + ' stuck 48h+, ' + reKyc.length + ' re-KYC due/overdue', html } }];"
+      },
+      "id": "25d4a94b-2a37-4298-86fb-b2ba9823e037",
+      "name": "Queue Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "be634465-d19c-4352-909b-2b30fe7c37c1",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b63958d2-2cfb-4495-ad25-f55f69c7e5cd",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "27620187-460c-436b-991a-ce5ae89ed875",
+      "name": "Send KYC Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "7642d35e-9e7b-41dc-94c0-ed3d00361b51",
+      "name": "Friday 4 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 4 PM IST: weekly KYC desk review.\nconst s = $getWorkflowStaticData('global');\ns.kyc = s.kyc || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst queue = {};\nfor (const st of ['submitted', 'docs_received', 'resubmit', 'verified', 'rejected']) queue[st] = 0;\nfor (const k of Object.values(s.kyc)) queue[k.status]++;\nconst decided = Object.values(s.kyc).filter(k => k.status === 'verified' && k.updated >= weekAgo);\nconst rejected = Object.values(s.kyc).filter(k => k.status === 'rejected' && k.updated >= weekAgo);\nconst tats = decided.map(k => k.tatHours).filter(t => t !== null).sort((a, b) => a - b);\nconst medianTat = tats.length ? Math.round(tats[Math.floor(tats.length / 2)] * 10) / 10 : null;\nconst rejRate = decided.length + rejected.length ? Math.round(rejected.length / (decided.length + rejected.length) * 100) : null;\nconst open = Object.values(s.kyc).filter(k => ['submitted', 'docs_received', 'resubmit'].includes(k.status));\nconst oldest = open.length ? Math.max(...open.map(k => Math.floor((now - new Date(k.submitted)) / 3600000))) : null;\nconst reKycSoon = Object.values(s.kyc).filter(k => k.status === 'verified' && k.reKycDue && new Date(k.reKycDue) - now <= 30 * 86400000).length;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly KYC review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + open.length + ' open' + (oldest !== null ? ' (oldest ' + oldest + 'h)' : '') +\n  (medianTat !== null ? ' &middot; median time-to-verified <b>' + medianTat + ' h</b>' : '') +\n  (rejRate !== null ? ' &middot; rejection rate <b>' + rejRate + '%</b> (' + rejected.length + ' rejected / ' + decided.length + ' verified this week)' : '') +\n  ' &middot; re-KYC within 30d: ' + reKycSoon + '</p>' +\n  '<p style=\"color:#5f6368;\">Queue: ' + Object.entries(queue).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>';\nif (!open.length && !decided.length && !rejected.length) html += '<p style=\"color:#188038;\">Queue empty. POST /kyc-add {customer, tier}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, open: open.length,\n  subject: 'Weekly KYC: ' + open.length + ' open' + (medianTat !== null ? ', median TAT ' + medianTat + 'h' : '') + (rejRate !== null ? ', reject ' + rejRate + '%' : ''), html } }];"
+      },
+      "id": "85670c91-dc16-4c9d-a612-d20444412b69",
+      "name": "Weekly KYC Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "4735116b-47be-4ed0-89aa-4517e176982b",
+      "name": "Send Weekly KYC",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /kyc-add": {
+      "main": [
+        [
+          {
+            "node": "Enqueue Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enqueue Customer": {
+      "main": [
+        [
+          {
+            "node": "Respond Enqueue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /kyc-set": {
+      "main": [
+        [
+          {
+            "node": "Move Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Case": {
+      "main": [
+        [
+          {
+            "node": "Respond Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 10:15 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Queue Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send KYC Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 4 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly KYC Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly KYC Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly KYC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
