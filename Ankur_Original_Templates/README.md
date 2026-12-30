@@ -227,3 +227,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [42 KYC Verification Queue](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/42_KYC_Verification_Queue.json)
 [43 MRR Waterfall Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Finance_Accounting/43_MRR_Waterfall_Tracker.json)
+
+# Continuing daily additions (30 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 44 | Vulnerability Remediation Tracker | POST /vuln-add logs a finding on a system with severity critical/high/medium/low and a severity-SLA due date (7/30/90/180 days, same open title+system blocked as duplicate); POST /vuln-update moves it open > investigating > mitigating > fixed/accepted with transition guards | Closed findings record days-to-fix, daily 11:15 AM IST sweep flags findings past SLA and due within 3 days, Friday 5:30 PM IST weekly review: open by severity, fixed-this-week count with percent-fixed-within-SLA, oldest open age and accepted-risk count |
+| 45 | Contract Signature Pipeline | POST /contract-add logs an agreement sent for signature (party, type MSA/SOW/NDA/vendor, value, owner, one open contract per party+type); POST /contract-sign closes it with cycle time, POST /contract-void closes it with a reason | Daily 12:30 PM IST chase sweep splits contracts out 7-13 days from those out 14+ days, Friday 6 PM IST weekly review: signed count and value, median signature cycle time, voided count, pending value in play with days-out per party |
+
+[44 Vulnerability Remediation Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/44_Vulnerability_Remediation_Tracker.json)
+[45 Contract Signature Pipeline](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/45_Contract_Signature_Pipeline.json)

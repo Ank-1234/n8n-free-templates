@@ -1,0 +1,415 @@
+{
+  "name": "Ankur Original: Contract Signature Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contract-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "4128900a-8ccf-4ceb-9952-e7c078c2f6a5",
+      "name": "POST /contract-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a contract sent for signature: POST /contract-add {party, type, value?, owner?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst party = String(b.party || '').trim().slice(0, 60);\nconst ctype = String(b.type || '').trim().slice(0, 30);\nconst value = b.value === undefined || b.value === null || b.value === '' ? null : Number(b.value);\nif (!party || !ctype || (value !== null && !(value >= 0))) return [{ json: { ok: false, error: 'send {\"party\": \"Acme\", \"type\": \"MSA|SOW|NDA|vendor\", \"value\": 250000, \"owner\": \"you\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.contracts = s.contracts || {};\nconst dupe = Object.values(s.contracts).find(c => c.status === 'sent' && c.party.toLowerCase() === party.toLowerCase() && c.type.toLowerCase() === ctype.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: party + ' already has a ' + ctype + ' out as ' + dupe.id } }];\ns.wSeq = (s.wSeq || 0) + 1;\nconst id = 'W' + String(s.wSeq).padStart(3, '0');\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.contracts[id] = { id, party, type: ctype, value: value, owner: String(b.owner || '').slice(0, 40), status: 'sent', sent: nowISO, closed: '', cycleDays: null, note: '' };\nif (Object.keys(s.contracts).length > 300) { for (const k of Object.keys(s.contracts).slice(0, 60)) delete s.contracts[k]; }\nreturn [{ json: { ok: true, id, party, type: ctype, sent: nowISO.slice(0, 10),\n  note: 'POST /contract-sign {id} when signed; POST /contract-void {id, reason} if it dies' } }];"
+      },
+      "id": "efc70309-7af7-4447-8bdc-4c4cbf3a3712",
+      "name": "Log Contract",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "986e6ccf-e276-4ea0-9c89-b364dc377a7a",
+      "name": "Respond Contract",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contract-sign",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2eb6731d-a58c-48db-84e2-f8a6c994b3ad",
+      "name": "POST /contract-sign",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark a contract signed: POST /contract-sign {id}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.contracts = s.contracts || {};\nconst c = s.contracts[String(b.id || '').trim().toUpperCase()];\nif (!c) return [{ json: { ok: false, error: 'unknown contract id' } }];\nif (c.status !== 'sent') return [{ json: { ok: false, error: 'cannot sign from status ' + c.status } }];\nc.status = 'signed';\nc.closed = new Date(Date.now() + 19800000).toISOString();\nc.cycleDays = Math.round((new Date(c.closed) - new Date(c.sent)) / 864000) / 10;\nreturn [{ json: { ok: true, id: c.id, party: c.party, type: c.type, cycleDays: c.cycleDays, value: c.value } }];"
+      },
+      "id": "cd21ba84-a192-49c0-b4ad-076773813fcb",
+      "name": "Mark Signed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "e53d375e-1026-40e4-999b-09137da8e7dd",
+      "name": "Respond Signed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contract-void",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "13778667-62aa-4e22-9b6c-7feae27a8f81",
+      "name": "POST /contract-void",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Void a contract: POST /contract-void {id, reason?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.contracts = s.contracts || {};\nconst c = s.contracts[String(b.id || '').trim().toUpperCase()];\nif (!c) return [{ json: { ok: false, error: 'unknown contract id' } }];\nif (c.status !== 'sent') return [{ json: { ok: false, error: 'cannot void from status ' + c.status } }];\nc.status = 'voided';\nc.closed = new Date(Date.now() + 19800000).toISOString();\nc.note = String(b.reason || '').slice(0, 120);\nreturn [{ json: { ok: true, id: c.id, party: c.party, type: c.type, status: 'voided' } }];"
+      },
+      "id": "7c644488-4f5b-436f-8b19-3e81f8b16c5f",
+      "name": "Void Contract",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "20e43ecd-c730-4d7f-ae86-9ac4fe683ddd",
+      "name": "Respond Void",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "1bd613c4-09b0-44d7-8f0d-fbbc2debf1ab",
+      "name": "Daily 12:30 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 12:30 PM IST: contracts out for signature 7d+ (chase) and 14d+ (strong nudge).\nconst s = $getWorkflowStaticData('global');\ns.contracts = s.contracts || {};\nconst now = new Date(Date.now() + 19800000);\nconst pending = Object.values(s.contracts).filter(c => c.status === 'sent');\nconst chase = [], strong = [];\nfor (const c of pending) {\n  const age = Math.floor((now - new Date(c.sent)) / 86400000);\n  if (age >= 14) strong.push({ c: c, age: age });\n  else if (age >= 7) chase.push({ c: c, age: age });\n}\nif (!chase.length && !strong.length) return [{ json: { send: false } }];\nconst money = n => n === null ? '' : ' \\u20B9' + Number(Math.round(n)).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nconst line = e => '<p style=\"margin:6px 0;\">ref ' + e.c.id + ' &ndash; <b>' + esc(e.c.party) + '</b> (' + esc(e.c.type) + ')' + money(e.c.value) + ', out ' + e.age + ' days' + (e.c.owner ? ', owner ' + esc(e.c.owner) : '') + '</p>';\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Signature chase, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (strong.length) html += '<h3 style=\"color:#c5221f;\">Out 14+ days (' + strong.length + ')</h3>' + strong.map(line).join('');\nif (chase.length) html += '<h3 style=\"color:#b7791f;\">Out 7-13 days (' + chase.length + ')</h3>' + chase.map(line).join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Close: POST /contract-sign {id} or /contract-void {id, reason}.</p></div>';\nreturn [{ json: { send: true, chase: chase.length, strong: strong.length,\n  subject: 'Contracts: ' + strong.length + ' out 14d+, ' + chase.length + ' out 7d+', html } }];"
+      },
+      "id": "ccea5e92-c372-4d02-93b8-e485512319fd",
+      "name": "Chase Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2862c0f4-940c-435f-ba23-5f5b7828fe13",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fe22d440-9106-4b4f-a436-5a893a96f36e",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "96bdc50e-378c-4344-9363-458921691046",
+      "name": "Send Chase Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        1020
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 12 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "ff095cd0-2710-4e4c-8202-26d72d071881",
+      "name": "Friday 6 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 6 PM IST: weekly contract pipeline review.\nconst s = $getWorkflowStaticData('global');\ns.contracts = s.contracts || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst closed = Object.values(s.contracts).filter(c => c.status !== 'sent' && c.closed >= weekAgo);\nconst signedWeek = closed.filter(c => c.status === 'signed');\nconst voidedWeek = closed.filter(c => c.status === 'voided');\nconst pending = Object.values(s.contracts).filter(c => c.status === 'sent');\nconst cycles = signedWeek.map(c => c.cycleDays).filter(d => d !== null).sort((a, b) => a - b);\nconst medianCycle = cycles.length ? cycles[Math.floor(cycles.length / 2)] : null;\nconst signedValue = signedWeek.reduce((t, c) => t + (c.value || 0), 0);\nconst pendingValue = pending.reduce((t, c) => t + (c.value || 0), 0);\nconst money = n => '\\u20B9' + Number(Math.round(n)).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly contract review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">Signed this week: <b>' + signedWeek.length + '</b>' + (signedValue ? ' (' + money(signedValue) + ')' : '') +\n  (medianCycle !== null ? ' &middot; median cycle <b>' + medianCycle + 'd</b>' : '') +\n  ' &middot; voided: ' + voidedWeek.length + ' &middot; pending: ' + pending.length + (pendingValue ? ' (' + money(pendingValue) + ' in play)' : '') + '</p>';\nif (pending.length) html += '<p style=\"color:#b7791f;\">Waiting on: ' + pending.map(c => esc(c.party) + ' (' + esc(c.type) + ', day ' + Math.floor((now - new Date(c.sent)) / 86400000) + ')').join(', ') + '</p>';\nif (!closed.length && !pending.length) html += '<p style=\"color:#5f6368;\">Nothing in flight. POST /contract-add {party, type, value}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, signed: signedWeek.length,\n  subject: 'Weekly contracts: ' + signedWeek.length + ' signed, ' + pending.length + ' pending' + (signedValue ? ', ' + money(signedValue) : ''), html } }];"
+      },
+      "id": "bd1a906b-3aa5-4d24-ae1a-d10b413362ec",
+      "name": "Weekly Contracts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1260
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "fbb2c9a3-2cc2-4db3-ac44-9e7440cd7026",
+      "name": "Send Weekly Contracts",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1260
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /contract-add": {
+      "main": [
+        [
+          {
+            "node": "Log Contract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Contract": {
+      "main": [
+        [
+          {
+            "node": "Respond Contract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /contract-sign": {
+      "main": [
+        [
+          {
+            "node": "Mark Signed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Signed": {
+      "main": [
+        [
+          {
+            "node": "Respond Signed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /contract-void": {
+      "main": [
+        [
+          {
+            "node": "Void Contract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Void Contract": {
+      "main": [
+        [
+          {
+            "node": "Respond Void",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 12:30 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Chase Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chase Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Chase Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 6 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Contracts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Contracts": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Contracts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
