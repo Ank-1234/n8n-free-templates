@@ -1,0 +1,290 @@
+{
+  "name": "Ankur Original: Feature Request Board",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "feature-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c691f9fd-72cf-4d5b-a494-c622677cb05d",
+      "name": "POST /feature-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add a feature request: POST /feature-add {title, source?, who?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst title = String(b.title || '').trim().slice(0, 100);\nif (!title) return [{ json: { ok: false, error: 'send {\"title\": \"...\", \"source\": \"call|email|form\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.fr = s.fr || {};\nconst dupe = Object.values(s.fr).find(f => !['shipped', 'rejected'].includes(f.status) && f.title.toLowerCase() === title.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: 'same open request already on the board as ' + dupe.id + ' (' + dupe.votes + ' votes)' } }];\ns.rSeq = (s.rSeq || 0) + 1;\nconst id = 'FR' + String(s.rSeq).padStart(4, '0');\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.fr[id] = { id, title, status: 'icebox', votes: 0, voters: [], source: String(b.source || '').slice(0, 30), who: String(b.who || '').slice(0, 40), added: nowISO, shipped: '' };\nif (Object.keys(s.fr).length > 400) { for (const k of Object.keys(s.fr).slice(0, 80)) delete s.fr[k]; }\nreturn [{ json: { ok: true, id, title, status: 'icebox', votes: 0,\n  note: 'POST /feature-vote {id, voter} to upvote; POST /feature-move {id, status: planned|building|shipped|rejected}' } }];"
+      },
+      "id": "dd500857-3871-490b-a8b1-f06ba2df1ae1",
+      "name": "Add Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "b417042a-e79c-4604-9785-95d1e9a3bb6b",
+      "name": "Respond Add",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "feature-vote",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "4ad30bad-bb29-4d11-b84c-55229789f4ef",
+      "name": "POST /feature-vote",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Upvote a request: POST /feature-vote {id, voter}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.fr = s.fr || {};\nconst f = s.fr[String(b.id || '').trim().toUpperCase()];\nif (!f) return [{ json: { ok: false, error: 'unknown request id' } }];\nif (['shipped', 'rejected'].includes(f.status)) return [{ json: { ok: false, error: 'request is closed (' + f.status + ')' } }];\nconst voter = String(b.voter || '').trim().toLowerCase().slice(0, 60);\nif (!voter) return [{ json: { ok: false, error: 'voter is required (one vote per voter)' } }];\nif (f.voters.includes(voter)) return [{ json: { ok: false, error: voter + ' already voted on ' + f.id } }];\nf.voters.push(voter);\nf.votes = f.voters.length;\nreturn [{ json: { ok: true, id: f.id, title: f.title, votes: f.votes, status: f.status } }];"
+      },
+      "id": "5b602a79-1bd4-405f-abe5-c9fe707751cb",
+      "name": "Count Vote",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "45d0235f-3938-448e-957c-a8c9f7d82fa8",
+      "name": "Respond Vote",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "feature-move",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2c6e0b9a-7f00-4b99-b925-ec3f0964183d",
+      "name": "POST /feature-move",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move a request: POST /feature-move {id, status: planned|building|shipped|rejected}\nconst MOVES = { icebox: ['planned', 'building', 'rejected'], planned: ['building', 'rejected'], building: ['shipped', 'rejected'], shipped: [], rejected: [] };\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.fr = s.fr || {};\nconst f = s.fr[String(b.id || '').trim().toUpperCase()];\nif (!f) return [{ json: { ok: false, error: 'unknown request id' } }];\nconst status = String(b.status || '').toLowerCase().trim();\nif (!MOVES[f.status]) return [{ json: { ok: false, error: 'unknown current status' } }];\nif (!MOVES[f.status].includes(status)) return [{ json: { ok: false, error: 'cannot move from ' + f.status + ' to ' + status + '; allowed: ' + (MOVES[f.status].join(', ') || 'none (terminal)') } }];\nf.status = status;\nif (status === 'shipped') f.shipped = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nreturn [{ json: { ok: true, id: f.id, title: f.title, status: status, votes: f.votes, shipped: f.shipped } }];"
+      },
+      "id": "16a59bc5-88d5-4e07-be63-dd19f1fc1b01",
+      "name": "Move Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "9948bee1-045a-4ceb-8df3-2de7d0b1a28d",
+      "name": "Respond Move",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "36f19f66-9151-45eb-8a34-8882b9865487",
+      "name": "Monday 12 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 12 PM IST: weekly feature board review.\nconst s = $getWorkflowStaticData('global');\ns.fr = s.fr || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = now.toISOString().slice(0, 0) + '';\nconst cut = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst open = Object.values(s.fr).filter(f => !['shipped', 'rejected'].includes(f.status));\nconst top = open.sort((a, b) => b.votes - a.votes).slice(0, 5);\nconst shippedWeek = Object.values(s.fr).filter(f => f.status === 'shipped' && f.shipped && f.shipped.slice(0, 10) >= cut.slice(0, 10));\nconst counts = {};\nfor (const st of ['icebox', 'planned', 'building', 'shipped', 'rejected']) counts[st] = 0;\nfor (const f of Object.values(s.fr)) counts[f.status]++;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Feature board review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + open.length + ' open of ' + Object.keys(s.fr).length + ' total &middot; shipped this week: ' + shippedWeek.length + '</p>';\nif (top.length) html += '<h3 style=\"color:#1a73e8;\">Top by votes</h3>' + top.map(f =>\n  '<p style=\"margin:6px 0;\"><b>' + f.votes + '</b> votes &ndash; ' + esc(f.title) + ' [' + f.status + '] ref ' + f.id + '</p>').join('');\nif (!top.length) html += '<p style=\"color:#5f6368;\">Board empty. POST /feature-add {title, source}.</p>';\nhtml += '<p style=\"color:#5f6368;\">Board: ' + Object.entries(counts).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p></div>';\nreturn [{ json: { send: true, open: open.length,\n  subject: 'Feature board: ' + open.length + ' open' + (top.length && top[0].votes ? ', top ' + top[0].votes + ' votes' : '') + ', ' + shippedWeek.length + ' shipped this week', html } }];"
+      },
+      "id": "d4b40925-c9d9-4be4-94c8-ad49ce491e3a",
+      "name": "Board Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5c9eaf53-28d2-44d2-8fd7-b4f0367fc746",
+      "name": "Send Board Review",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1020
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /feature-add": {
+      "main": [
+        [
+          {
+            "node": "Add Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Request": {
+      "main": [
+        [
+          {
+            "node": "Respond Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /feature-vote": {
+      "main": [
+        [
+          {
+            "node": "Count Vote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count Vote": {
+      "main": [
+        [
+          {
+            "node": "Respond Vote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /feature-move": {
+      "main": [
+        [
+          {
+            "node": "Move Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Request": {
+      "main": [
+        [
+          {
+            "node": "Respond Move",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 12 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Board Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Board Review": {
+      "main": [
+        [
+          {
+            "node": "Send Board Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

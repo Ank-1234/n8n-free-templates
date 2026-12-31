@@ -237,3 +237,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [44 Vulnerability Remediation Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/44_Vulnerability_Remediation_Tracker.json)
 [45 Contract Signature Pipeline](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Business_Ops/45_Contract_Signature_Pipeline.json)
+
+# Continuing daily additions (31 Dec 2026, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 46 | Feature Request Board | POST /feature-add adds a request to the icebox (duplicate-block on same open title); POST /feature-vote upvotes it with one vote per voter; POST /feature-move walks it icebox > planned > building > shipped/rejected with transition guards | Monday 12 PM IST weekly review: top 5 open requests by votes, shipped-this-week count, board totals by status |
+| 47 | Backup Verification Log | POST /backup-ok confirms a backup ran for a system (one per system per day, streaks and lifetime misses tracked); POST /restore-test logs a restore test with pass/fail | Daily 8:15 AM IST sweep flags systems whose last confirmed backup is 24h+ old or never confirmed, Friday 10:15 AM IST weekly review: confirmed backups per system, lifetime misses, and restore tests older than 30 days (a backup is not a backup until a restore passes) |
+
+[46 Feature Request Board](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/46_Feature_Request_Board.json)
+[47 Backup Verification Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/DevOps/47_Backup_Verification_Log.json)

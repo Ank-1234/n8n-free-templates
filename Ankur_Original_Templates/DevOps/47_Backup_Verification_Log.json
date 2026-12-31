@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Backup Verification Log",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "backup-ok",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9d158dde-3694-4ef4-9e0c-e6e6aed96789",
+      "name": "POST /backup-ok",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Confirm a backup ran: POST /backup-ok {system, kind: daily|weekly, sizeMb?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst system = String(b.system || '').trim().slice(0, 40);\nif (!system) return [{ json: { ok: false, error: 'send {\"system\": \"postgres-primary\", \"kind\": \"daily\", \"sizeMb\": 420}' } }];\nconst kind = ['daily', 'weekly'].includes(String(b.kind || 'daily').toLowerCase()) ? String(b.kind).toLowerCase() : 'daily';\nconst s = $getWorkflowStaticData('global');\ns.bk = s.bk || {}; s.bkLog = s.bkLog || [];\nconst key = system.toLowerCase();\nconst now = new Date(Date.now() + 19800000);\nconst today = now.toISOString().slice(0, 10);\nlet rec = s.bk[key];\nif (!rec) rec = s.bk[key] = { system: system, lastOk: '', streak: 0, misses: 0, lastSize: null };\nif (rec.lastOk === today) return [{ json: { ok: true, system: system, note: 'already confirmed for ' + today } }];\nif (rec.lastOk) {\n  const gap = Math.floor((now - new Date(rec.lastOk)) / 86400000);\n  if (gap > 1) { rec.misses += gap - 1; rec.streak = 0; }\n}\nrec.streak += 1;\nrec.lastOk = now.toISOString();\nrec.lastSize = b.sizeMb === undefined || b.sizeMb === null || b.sizeMb === '' ? rec.lastSize : Number(b.sizeMb);\ns.bkLog.push({ at: rec.lastOk, system: system, kind: kind, sizeMb: rec.lastSize });\nif (s.bkLog.length > 600) s.bkLog = s.bkLog.slice(-400);\nreturn [{ json: { ok: true, system: system, streak: rec.streak, misses: rec.misses, lastSize: rec.lastSize } }];"
+      },
+      "id": "7e5b96d5-965f-43b3-abcd-76ae2364f872",
+      "name": "Confirm Backup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "db928aee-afaa-477f-9084-e027a2cca73e",
+      "name": "Respond Backup",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "restore-test",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3855a575-209c-4a68-88aa-d8d6c65f8563",
+      "name": "POST /restore-test",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a restore test: POST /restore-test {system, result: pass|fail, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.bk = s.bk || {}; s.rt = s.rt || {};\nconst system = String(b.system || '').trim().slice(0, 40);\nconst result = String(b.result || '').toLowerCase().trim();\nif (!system || !['pass', 'fail'].includes(result)) return [{ json: { ok: false, error: 'send {\"system\": \"postgres-primary\", \"result\": \"pass|fail\", \"note\": \"...\"}' } }];\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.rt[system.toLowerCase()] = { system: system, lastTest: nowISO, lastResult: result, note: String(b.note || '').slice(0, 120) };\nreturn [{ json: { ok: true, system: system, result: result, lastTest: nowISO.slice(0, 10) } }];"
+      },
+      "id": "ae2e1ba3-c8f8-419c-be58-81c7cffe50ad",
+      "name": "Log Restore Test",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "dee3046a-10a6-46f0-8c4c-68be151b3aba",
+      "name": "Respond Restore",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "ce439852-15ec-47e8-aa86-dd06f65b5d16",
+      "name": "Daily 8:15 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 8:15 AM IST: systems whose last confirmed backup is 24h+ old (missed backup).\nconst s = $getWorkflowStaticData('global');\ns.bk = s.bk || {};\nconst now = new Date(Date.now() + 19800000);\nconst missing = [];\nfor (const r of Object.values(s.bk)) {\n  if (!r.lastOk) { missing.push({ r: r, ageH: null }); continue; }\n  const ageH = Math.round((now - new Date(r.lastOk)) / 360000) / 10;\n  if (ageH > 24) missing.push({ r: r, ageH: ageH });\n}\nif (!missing.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Missed backups, ' + now.toISOString().slice(0, 10) + '</h2>';\nfor (const e of missing) html += '<p style=\"margin:6px 0;\"><b>' + esc(e.r.system) + '</b> last confirmed ' + (e.r.lastOk ? e.r.lastOk.slice(0, 10) + ' (' + e.ageH + 'h ago)' : '<b style=\"color:#c5221f;\">never</b>') + ' &middot; lifetime misses: ' + e.r.misses + '</p>';\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Confirm: POST /backup-ok {system, kind}. Test a restore: POST /restore-test {system, result}.</p></div>';\nreturn [{ json: { send: true, missing: missing.length,\n  subject: 'Backups: ' + missing.length + ' system(s) without a fresh confirmation', html } }];"
+      },
+      "id": "58142a75-f67a-4e75-b282-a0c0675276d4",
+      "name": "Missed Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6778c040-d6af-4102-bd9b-0836a68edcf7",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "55e59742-789c-41fe-aebe-a99314f97658",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5e884ddb-3e12-48b4-93e1-5910f191cfe0",
+      "name": "Send Backup Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 4 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "d6d27124-f442-423f-8138-a716da734274",
+      "name": "Friday 10:15 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 10:15 AM IST: weekly backup + restore-test review.\nconst s = $getWorkflowStaticData('global');\ns.bk = s.bk || {}; s.bkLog = s.bkLog || []; s.rt = s.rt || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst week = s.bkLog.filter(e => new Date(e.at) >= weekAgo);\nconst perSystem = {};\nfor (const e of week) { perSystem[e.system.toLowerCase()] = (perSystem[e.system.toLowerCase()] || 0) + 1; }\nconst rows = Object.values(s.bk).map(r => ({ system: r.system, okDays: perSystem[r.system.toLowerCase()] || 0, misses: r.misses, streak: r.streak }));\nrows.sort((a, b) => a.okDays - b.okDays);\nconst staleRestore = Object.values(s.rt).filter(t => (now - new Date(t.lastTest)) / 86400000 > 30);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly backup review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + week.length + ' confirmed backups across ' + rows.length + ' system(s) this week</p>' +\n  '<p style=\"color:#5f6368;\">Per system (ok days / lifetime misses): ' + rows.map(r => esc(r.system) + ': ' + r.okDays + ' / ' + r.misses).join(' &middot; ') + '</p>';\nif (staleRestore.length) html += '<h3 style=\"color:#c5221f;\">Restore test older than 30 days (' + staleRestore.length + ')</h3>' + staleRestore.map(t =>\n  '<p style=\"margin:6px 0;\">' + esc(t.system) + ' &ndash; last ' + t.lastResult + ' on ' + t.lastTest.slice(0, 10) + '</p>').join('');\nconst never = Object.values(s.rt).length === 0;\nif (never) html += '<p style=\"color:#b7791f;\">No restore test ever logged. A backup is not a backup until a restore passes.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, systems: rows.length,\n  subject: 'Weekly backups: ' + week.length + ' confirmed' + (staleRestore.length ? ', ' + staleRestore.length + ' stale restore tests' : (never ? ', no restore test yet' : '')), html } }];"
+      },
+      "id": "77c47609-4950-4b25-a799-ee8667259e11",
+      "name": "Weekly Backup Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "c235046c-98ef-42d5-b552-21e1c58d6f6e",
+      "name": "Send Weekly Backup",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /backup-ok": {
+      "main": [
+        [
+          {
+            "node": "Confirm Backup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm Backup": {
+      "main": [
+        [
+          {
+            "node": "Respond Backup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /restore-test": {
+      "main": [
+        [
+          {
+            "node": "Log Restore Test",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Restore Test": {
+      "main": [
+        [
+          {
+            "node": "Respond Restore",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 8:15 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Missed Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Missed Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Backup Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 10:15 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Backup Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Backup Review": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Backup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
