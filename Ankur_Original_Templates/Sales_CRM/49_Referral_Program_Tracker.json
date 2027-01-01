@@ -1,0 +1,290 @@
+{
+  "name": "Ankur Original: Referral Program Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "referral-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "eab9e785-f3fe-4929-b86a-7a5b76fa2bff",
+      "name": "POST /referral-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a referral: POST /referral-add {referrer, name, contact?, commission?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst referrer = String(b.referrer || '').trim().slice(0, 50);\nconst name = String(b.name || '').trim().slice(0, 60);\nconst commission = b.commission === undefined || b.commission === null || b.commission === '' ? 0 : Number(b.commission);\nif (!referrer || !name || !(commission >= 0)) return [{ json: { ok: false, error: 'send {\"referrer\": \"Priya\", \"name\": \"Acme Corp\", \"contact\": \"...\", \"commission\": 5000}' } }];\nconst s = $getWorkflowStaticData('global');\ns.ref = s.ref || {};\nconst dupe = Object.values(s.ref).find(r => !['converted', 'lost'].includes(r.status) && r.referrer.toLowerCase() === referrer.toLowerCase() && r.name.toLowerCase() === name.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: referrer + ' already has ' + name + ' open as ' + dupe.id } }];\ns.rfSeq = (s.rfSeq || 0) + 1;\nconst id = 'RF' + String(s.rfSeq).padStart(3, '0');\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.ref[id] = { id, referrer, name, contact: String(b.contact || '').slice(0, 60), commission: commission, status: 'introduced', added: nowISO, converted: '', lost: '', creditDue: '', creditPaid: '' };\nif (Object.keys(s.ref).length > 300) { for (const k of Object.keys(s.ref).slice(0, 60)) delete s.ref[k]; }\nreturn [{ json: { ok: true, id, name, referrer,\n  note: 'POST /referral-stage {id, status: trialing|converted|lost}; POST /referral-paid {id} after payout' } }];"
+      },
+      "id": "3edf544f-94c0-44be-afe0-3a4fa85bfbd4",
+      "name": "Log Referral",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "7938cafa-e082-41c2-88d4-75e44efce4d0",
+      "name": "Respond Referral",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "referral-stage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "571fa259-f89f-4035-957d-66168a47a389",
+      "name": "POST /referral-stage",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Move a referral: POST /referral-stage {id, status: trialing|converted|lost, note?}\nconst MOVES = { introduced: ['trialing', 'converted', 'lost'], trialing: ['converted', 'lost'], converted: [], lost: [] };\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.ref = s.ref || {};\nconst r = s.ref[String(b.id || '').trim().toUpperCase()];\nif (!r) return [{ json: { ok: false, error: 'unknown referral id' } }];\nconst status = String(b.status || '').toLowerCase().trim();\nif (!MOVES[r.status]) return [{ json: { ok: false, error: 'unknown current status' } }];\nif (!MOVES[r.status].includes(status)) return [{ json: { ok: false, error: 'cannot move from ' + r.status + ' to ' + status + '; allowed: ' + (MOVES[r.status].join(', ') || 'none (terminal)') } }];\nr.status = status;\nconst now = new Date(Date.now() + 19800000);\nif (status === 'converted') {\n  r.converted = now.toISOString();\n  r.creditDue = new Date(now.getTime() + 30 * 86400000).toISOString().slice(0, 10);\n}\nif (status === 'lost') r.lost = now.toISOString();\nif (b.note) r.note = String(b.note).slice(0, 120);\nreturn [{ json: { ok: true, id: r.id, name: r.name, status: status, creditDue: r.creditDue } }];"
+      },
+      "id": "258e4c82-188a-4b44-9673-be119a98426e",
+      "name": "Move Referral",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "06d1c67c-148f-4db0-ad72-cde69c805ea2",
+      "name": "Respond Stage",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "referral-paid",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "773a49ab-dbfb-4cc0-8fe4-28546d894992",
+      "name": "POST /referral-paid",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark a referral credit paid: POST /referral-paid {id}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.ref = s.ref || {};\nconst r = s.ref[String(b.id || '').trim().toUpperCase()];\nif (!r) return [{ json: { ok: false, error: 'unknown referral id' } }];\nif (r.status !== 'converted') return [{ json: { ok: false, error: 'credit exists only on converted referrals (status ' + r.status + ')' } }];\nif (r.creditPaid) return [{ json: { ok: false, error: r.id + ' credit already paid' } }];\nr.creditPaid = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nreturn [{ json: { ok: true, id: r.id, name: r.name, referrer: r.referrer, paidOn: r.creditPaid, amount: r.commission } }];"
+      },
+      "id": "34c613e9-8835-441a-bd79-ea20e4f20914",
+      "name": "Mark Credit Paid",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "34370305-518d-4b0f-9aa8-2eeaceda9581",
+      "name": "Respond Paid",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "be3e4002-b65c-4459-b9a4-bc1b6234f326",
+      "name": "Monday 2 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monday 2 PM IST: weekly referral program review.\nconst s = $getWorkflowStaticData('global');\ns.ref = s.ref || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst cut = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst all = Object.values(s.ref);\nconst counts = { introduced: 0, trialing: 0, converted: 0, lost: 0 };\nfor (const r of all) counts[r.status]++;\nconst closed = counts.converted + counts.lost;\nconst convRate = closed ? Math.round(counts.converted / closed * 100) : null;\nconst credits = all.filter(r => r.status === 'converted' && r.commission > 0 && !r.creditPaid);\nconst dueWeek = credits.filter(r => r.creditDue && new Date(r.creditDue) >= now && new Date(r.creditDue) - now <= 7 * 86400000);\nconst pastDue = credits.filter(r => r.creditDue && new Date(r.creditDue) < now);\nconst paidWeek = all.filter(r => r.creditPaid && r.creditPaid >= cut.slice(0, 10));\nconst top = {};\nfor (const r of all.filter(x => x.status === 'converted')) top[r.referrer.toLowerCase()] = (top[r.referrer.toLowerCase()] || 0) + 1;\nconst topList = Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 3);\nconst money = n => '\\u20B9' + Number(Math.round(n)).toLocaleString('en-IN');\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly referral review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + all.length + ' referrals total &middot; open ' + (counts.introduced + counts.trialing) +\n  (convRate !== null ? ' &middot; conversion rate <b>' + convRate + '%</b>' : '') + '</p>' +\n  '<p style=\"color:#5f6368;\">Introduced ' + counts.introduced + ' &middot; trialing ' + counts.trialing + ' &middot; converted ' + counts.converted + ' &middot; lost ' + counts.lost + '</p>';\nif (pastDue.length || dueWeek.length) html += '<h3 style=\"color:#c5221f;\">Credits to pay (' + (pastDue.length + dueWeek.length) + ')</h3>' +\n  credits.filter(r => pastDue.includes(r) || dueWeek.includes(r)).map(r =>\n    '<p style=\"margin:6px 0;\">ref ' + r.id + ' &ndash; ' + esc(r.referrer) + ' for ' + esc(r.name) + ': ' + money(r.commission) + (pastDue.includes(r) ? ' <b style=\"color:#c5221f;\">overdue since ' + r.creditDue + '</b>' : ' due ' + r.creditDue) + '</p>').join('');\nif (paidWeek.length) html += '<p style=\"color:#188038;\">Paid this week: ' + paidWeek.length + ' (' + money(paidWeek.reduce((t, r) => t + r.commission, 0)) + ')</p>';\nif (topList.length) html += '<p>Top referrers: ' + topList.map(e => esc(e[0]) + ' (' + e[1] + ')').join(', ') + '</p>';\nif (!all.length) html += '<p style=\"color:#5f6368;\">No referrals yet. POST /referral-add {referrer, name, commission}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, total: all.length,\n  subject: 'Weekly referrals: ' + all.length + ' total' + (convRate !== null ? ', ' + convRate + '% converted' : '') + (pastDue.length ? ', ' + pastDue.length + ' credits overdue' : ''), html } }];"
+      },
+      "id": "ffd7ea2e-4907-49ea-bf37-d5b7e867d8ee",
+      "name": "Weekly Referrals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "4dda6b3e-c305-4bb4-991c-4259988bdd48",
+      "name": "Send Weekly Referrals",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1020
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /referral-add": {
+      "main": [
+        [
+          {
+            "node": "Log Referral",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Referral": {
+      "main": [
+        [
+          {
+            "node": "Respond Referral",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /referral-stage": {
+      "main": [
+        [
+          {
+            "node": "Move Referral",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Referral": {
+      "main": [
+        [
+          {
+            "node": "Respond Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /referral-paid": {
+      "main": [
+        [
+          {
+            "node": "Mark Credit Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Credit Paid": {
+      "main": [
+        [
+          {
+            "node": "Respond Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 2 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Referrals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Referrals": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Referrals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

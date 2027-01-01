@@ -247,3 +247,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [46 Feature Request Board](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/46_Feature_Request_Board.json)
 [47 Backup Verification Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/DevOps/47_Backup_Verification_Log.json)
+
+# Continuing daily additions (1 Jan 2027, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 48 | Regulatory Change Log | POST /reg-update logs a regulator notification (source, title, area, published/effective dates); POST /reg-assess is a one-shot applicability call (yes/no/monitor) with owner and action due date, and records hours-to-assess | Daily 10:45 AM IST sweep flags updates unassessed 48h+ and yes-actions due in 3 days or overdue, Friday 3 PM IST weekly review: new updates by area, applies split, median time-to-assess, unassessed backlog, overdue action count |
+| 49 | Referral Program Tracker | POST /referral-add logs a referral with its commission (one open referral per referrer+lead); POST /referral-stage walks it introduced > trialing > converted/lost with transition guards, conversion stamps a 30-day credit-due date; POST /referral-paid closes the credit | Monday 2 PM IST weekly review: pipeline by status, conversion rate, credits due within 7 days and overdue with amounts, paid-this-week total, top referrers by conversions |
+
+[48 Regulatory Change Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/48_Regulatory_Change_Log.json)
+[49 Referral Program Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/49_Referral_Program_Tracker.json)

@@ -1,0 +1,349 @@
+{
+  "name": "Ankur Original: Regulatory Change Log",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reg-update",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "8df97e6f-c35c-4fc1-ae98-225997b74f00",
+      "name": "POST /reg-update",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log a regulatory update: POST /reg-update {source, title, area?, published?, effective?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst source = String(b.source || '').trim().slice(0, 40);\nconst title = String(b.title || '').trim().slice(0, 120);\nconst area = String(b.area || 'general').toLowerCase().trim().slice(0, 30);\nif (!source || !title) return [{ json: { ok: false, error: 'send {\"source\": \"RBI\", \"title\": \"...\", \"area\": \"payments|lending|data\", \"published\": \"YYYY-MM-DD\", \"effective\": \"YYYY-MM-DD\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.reg = s.reg || {};\ns.rSeq = (s.rSeq || 0) + 1;\nconst id = 'R' + String(s.rSeq).padStart(4, '0');\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.reg[id] = { id, source, title, area, published: String(b.published || '').slice(0, 10), effective: String(b.effective || '').slice(0, 10), status: 'logged', applies: '', owner: '', actionDue: '', assessedAt: '', assessHours: null, note: '', added: nowISO };\nif (Object.keys(s.reg).length > 400) { for (const k of Object.keys(s.reg).slice(0, 80)) delete s.reg[k]; }\nreturn [{ json: { ok: true, id, title, area,\n  note: 'POST /reg-assess {id, applies: yes|no|monitor, owner?, actionDue?} within 48h' } }];"
+      },
+      "id": "1e0dc106-769b-4fca-8d6e-c1bd7f91ecfd",
+      "name": "Log Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "ac991ef5-86d5-433f-a6a5-3b46d8d898e8",
+      "name": "Respond Update",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reg-assess",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7f1a1fb6-ab7c-4a2c-80bd-10636a286a62",
+      "name": "POST /reg-assess",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Assess a logged update: POST /reg-assess {id, applies: yes|no|monitor, owner?, actionDue?, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.reg = s.reg || {};\nconst r = s.reg[String(b.id || '').trim().toUpperCase()];\nif (!r) return [{ json: { ok: false, error: 'unknown update id' } }];\nif (r.status === 'assessed') return [{ json: { ok: false, error: r.id + ' already assessed (' + r.applies + '); POST /reg-assess is one-shot' } }];\nconst applies = String(b.applies || '').toLowerCase().trim();\nif (!['yes', 'no', 'monitor'].includes(applies)) return [{ json: { ok: false, error: 'applies must be yes|no|monitor' } }];\nr.applies = applies;\nr.status = 'assessed';\nr.owner = String(b.owner || '').slice(0, 40);\nr.actionDue = String(b.actionDue || '').slice(0, 10);\nr.assessedAt = new Date(Date.now() + 19800000).toISOString();\nr.assessHours = Math.round((new Date(r.assessedAt) - new Date(r.added)) / 3600);\nif (b.note) r.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: r.id, title: r.title, applies: applies, actionDue: r.actionDue } }];"
+      },
+      "id": "e7a5c980-12c6-45dc-9480-ff124ca94cf0",
+      "name": "Assess Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "a2831960-45ad-40dd-9200-0dee652f5119",
+      "name": "Respond Assess",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 5 * * *"
+            }
+          ]
+        }
+      },
+      "id": "f24e31dc-97eb-4b47-b1a4-0734fef85434",
+      "name": "Daily 10:45 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Daily 10:45 AM IST: updates unassessed 48h+ + actions due in 3d or overdue.\nconst s = $getWorkflowStaticData('global');\ns.reg = s.reg || {};\nconst now = new Date(Date.now() + 19800000);\nconst unassessed = [], due = [], overdue = [];\nfor (const r of Object.values(s.reg)) {\n  if (r.status === 'logged' && (now - new Date(r.added)) / 3600000 > 48) unassessed.push(r);\n  if (r.status === 'assessed' && r.applies === 'yes' && r.actionDue) {\n    const days = Math.ceil((new Date(r.actionDue) - now) / 86400000);\n    if (days < 0) overdue.push({ r: r, days: days });\n    else if (days <= 3) due.push({ r: r, days: days });\n  }\n}\nif (!unassessed.length && !due.length && !overdue.length) return [{ json: { send: false } }];\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:640px;\"><h2 style=\"color:#202124;\">Regulatory queue, ' + now.toISOString().slice(0, 10) + '</h2>';\nif (unassessed.length) html += '<h3 style=\"color:#c5221f;\">Unassessed 48h+ (' + unassessed.length + ')</h3>' + unassessed.map(r =>\n  '<p style=\"margin:6px 0;\">ref ' + r.id + ' &ndash; <b>' + esc(r.title) + '</b> [' + esc(r.area) + '] from ' + esc(r.source) + ', logged ' + r.added.slice(0, 10) + '</p>').join('');\nif (overdue.length) html += '<h3 style=\"color:#c5221f;\">Actions overdue (' + overdue.length + ')</h3>' + overdue.map(e =>\n  '<p style=\"margin:6px 0;\">ref ' + e.r.id + ' &ndash; ' + esc(e.r.title) + ', action was due ' + e.r.actionDue + (e.r.owner ? ' (' + esc(e.r.owner) + ')' : '') + '</p>').join('');\nif (due.length) html += '<h3 style=\"color:#b7791f;\">Actions due in 3 days (' + due.length + ')</h3>' + due.map(e =>\n  '<p style=\"margin:6px 0;\">ref ' + e.r.id + ' &ndash; ' + esc(e.r.title) + ', due ' + e.r.actionDue + ' (' + e.days + 'd)' + (e.r.owner ? ', ' + esc(e.r.owner) : '') + '</p>').join('');\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Assess: POST /reg-assess {id, applies}.</p></div>';\nreturn [{ json: { send: true, unassessed: unassessed.length, actions: due.length + overdue.length,\n  subject: 'Regulatory: ' + unassessed.length + ' unassessed 48h+, ' + overdue.length + ' overdue actions', html } }];"
+      },
+      "id": "6420eb85-d7e6-4bb2-97ba-9622470342f3",
+      "name": "Reg Queue Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a3619a0f-69f6-47a2-b324-d78f431feb66",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4e9261e0-95ca-4592-a787-1f19832e0a4f",
+      "name": "Anything?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "1aaab17f-258b-490d-a9d6-d49b8dadf804",
+      "name": "Send Reg Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 9 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "ce53027d-c755-4c8d-85cd-34f2af4d5e3e",
+      "name": "Friday 3 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 3 PM IST: weekly regulatory review.\nconst s = $getWorkflowStaticData('global');\ns.reg = s.reg || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst cut = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst newWeek = Object.values(s.reg).filter(r => r.added >= cut);\nconst byArea = {};\nfor (const r of newWeek) byArea[r.area] = (byArea[r.area] || 0) + 1;\nconst yes = newWeek.filter(r => r.applies === 'yes').length;\nconst no = newWeek.filter(r => r.applies === 'no').length;\nconst mon = newWeek.filter(r => r.applies === 'monitor').length;\nconst unassessed = Object.values(s.reg).filter(r => r.status === 'logged');\nconst assessedAll = Object.values(s.reg).filter(r => r.status === 'assessed' && r.assessHours !== null).map(r => r.assessHours).sort((a, b) => a - b);\nconst medianAssess = assessedAll.length ? assessedAll[Math.floor(assessedAll.length / 2)] : null;\nconst overdue = Object.values(s.reg).filter(r => r.status === 'assessed' && r.applies === 'yes' && r.actionDue && new Date(r.actionDue) < now).length;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly regulatory review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + newWeek.length + ' new updates this week' + (medianAssess !== null ? ' &middot; median time-to-assess <b>' + medianAssess + 'h</b>' : '') + ' &middot; ' + overdue + ' overdue action(s) &middot; ' + unassessed.length + ' still unassessed</p>' +\n  '<p>Applies: yes <b>' + yes + '</b> &middot; no ' + no + ' &middot; monitor ' + mon + '</p>' +\n  '<p style=\"color:#5f6368;\">By area: ' + Object.entries(byArea).map(e => esc(e[0]) + ': ' + e[1]).join(' &middot; ') + '</p>';\nif (!newWeek.length && !unassessed.length) html += '<p style=\"color:#188038;\">Queue clean. Log updates with POST /reg-update.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, newCount: newWeek.length,\n  subject: 'Weekly regulatory: ' + newWeek.length + ' new' + (yes ? ', ' + yes + ' apply' : '') + (medianAssess !== null ? ', assess ' + medianAssess + 'h median' : ''), html } }];"
+      },
+      "id": "b1d89813-c7f3-4b3e-9f0b-dae3b74cce9d",
+      "name": "Weekly Regulatory",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "44f2a6cd-040f-48a4-b3e0-0ff00970b490",
+      "name": "Send Weekly Reg",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1040
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /reg-update": {
+      "main": [
+        [
+          {
+            "node": "Log Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Update": {
+      "main": [
+        [
+          {
+            "node": "Respond Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /reg-assess": {
+      "main": [
+        [
+          {
+            "node": "Assess Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess Update": {
+      "main": [
+        [
+          {
+            "node": "Respond Assess",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 10:45 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Reg Queue Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reg Queue Sweep": {
+      "main": [
+        [
+          {
+            "node": "Anything?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything?": {
+      "main": [
+        [
+          {
+            "node": "Send Reg Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 3 PM IST": {
+      "main": [
+        [
+          {
+            "node": "Weekly Regulatory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Regulatory": {
+      "main": [
+        [
+          {
+            "node": "Send Weekly Reg",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
