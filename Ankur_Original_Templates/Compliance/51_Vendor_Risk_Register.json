@@ -1,0 +1,290 @@
+{
+  "name": "Ankur Original: Vendor Risk Register",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vendor-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "85f1dca6-1442-43a0-8cb0-f5843cf1bb15",
+      "name": "POST /vendor-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Register a vendor: POST /vendor-add {vendor, service, risk: high|medium|low, dataAccess: yes|no, dpaOnFile: yes|no?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst vendor = String(b.vendor || '').trim().slice(0, 60);\nconst service = String(b.service || '').trim().slice(0, 60);\nconst risk = String(b.risk || '').toLowerCase().trim();\nconst dataAccess = String(b.dataAccess || 'no').toLowerCase().trim() === 'yes';\nif (!vendor || !service || !['high', 'medium', 'low'].includes(risk)) return [{ json: { ok: false, error: 'send {\"vendor\": \"Acme Cloud\", \"service\": \"hosting\", \"risk\": \"high|medium|low\", \"dataAccess\": \"yes|no\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.vr = s.vr || {};\nconst dupe = Object.values(s.vr).find(v => v.status === 'active' && v.vendor.toLowerCase() === vendor.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: vendor + ' already registered as ' + dupe.id } }];\ns.vrSeq = (s.vrSeq || 0) + 1;\nconst id = 'VR' + String(s.vrSeq).padStart(3, '0');\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.vr[id] = { id, vendor, service, risk, dataAccess: dataAccess, dpaOnFile: String(b.dpaOnFile || 'no').toLowerCase().trim() === 'yes', status: 'active', added: nowISO, lastReviewed: '', reviews: 0, lastResult: '', retired: '', note: '' };\nif (Object.keys(s.vr).length > 300) { for (const k of Object.keys(s.vr).slice(0, 60)) delete s.vr[k]; }\nreturn [{ json: { ok: true, id, vendor, risk, dataAccess,\n  note: 'review cycle: high 180d, medium 365d, low 730d; POST /vendor-review {id, result: pass|conditional|fail}' } }];"
+      },
+      "id": "13c5042e-3c63-45ff-a234-c8daa069b3f1",
+      "name": "Register Vendor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "500ce372-35f1-4ccc-bf29-70f1e150ead6",
+      "name": "Respond Vendor",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vendor-review",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "46654ea4-4b0f-46fa-9edc-e70b59a2cbcf",
+      "name": "POST /vendor-review",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record a vendor review: POST /vendor-review {id, result: pass|conditional|fail, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.vr = s.vr || {};\nconst v = s.vr[String(b.id || '').trim().toUpperCase()];\nif (!v) return [{ json: { ok: false, error: 'unknown vendor id' } }];\nif (v.status !== 'active') return [{ json: { ok: false, error: 'vendor is ' + v.status } }];\nconst result = String(b.result || '').toLowerCase().trim();\nif (!['pass', 'conditional', 'fail'].includes(result)) return [{ json: { ok: false, error: 'result must be pass|conditional|fail' } }];\nv.lastReviewed = new Date(Date.now() + 19800000).toISOString();\nv.reviews += 1;\nv.lastResult = result;\nif (b.note) v.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: v.id, vendor: v.vendor, result: result, reviews: v.reviews, lastReviewed: v.lastReviewed.slice(0, 10) } }];"
+      },
+      "id": "e359064e-08a1-4155-bfc7-6b5b611cb23c",
+      "name": "Record Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "3a282cc1-0022-4ab6-8f70-c244f1ae54ff",
+      "name": "Respond Review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vendor-retire",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "17d11a24-5e2b-4f9a-b7b5-55d1d53c515d",
+      "name": "POST /vendor-retire",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Retire a vendor: POST /vendor-retire {id, reason?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.vr = s.vr || {};\nconst v = s.vr[String(b.id || '').trim().toUpperCase()];\nif (!v) return [{ json: { ok: false, error: 'unknown vendor id' } }];\nif (v.status !== 'active') return [{ json: { ok: false, error: 'vendor is ' + v.status } }];\nv.status = 'retired';\nv.retired = new Date(Date.now() + 19800000).toISOString().slice(0, 10);\nv.note = v.note ? v.note : '';\nif (b.reason) v.note = String(b.reason).slice(0, 120);\nreturn [{ json: { ok: true, id: v.id, vendor: v.vendor, status: 'retired' } }];"
+      },
+      "id": "e8ac18d9-4f71-46a7-b602-e7b0f0492ee2",
+      "name": "Retire Vendor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "93fa056c-391c-4249-b404-31f0d7242939",
+      "name": "Respond Retire",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 4 1 1,4,7,10 *"
+            }
+          ]
+        }
+      },
+      "id": "12435db1-3d84-47ef-9aaf-f621533093b2",
+      "name": "Quarterly 9:30 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Quarterly 1st Jan/Apr/Jul/Oct 9:30 AM IST: vendor risk review sweep.\nconst CYCLE = { high: 180, medium: 365, low: 730 };\nconst s = $getWorkflowStaticData('global');\ns.vr = s.vr || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst due = [], overdue = [], never = [];\nfor (const v of Object.values(s.vr).filter(x => x.status === 'active')) {\n  if (!v.lastReviewed) { if (v.risk === 'high' || v.dataAccess) never.push(v); continue; }\n  const days = Math.floor((now - new Date(v.lastReviewed)) / 86400000);\n  const left = CYCLE[v.risk] - days;\n  if (left < 0) overdue.push({ v: v, days: days, left: left });\n  else if (left <= 30) due.push({ v: v, left: left });\n}\nconst failed = Object.values(s.vr).filter(x => x.status === 'active' && x.lastResult === 'fail');\nconst noDpa = Object.values(s.vr).filter(x => x.status === 'active' && x.dataAccess && !x.dpaOnFile);\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Quarterly vendor risk review, ' + t0 + '</h2>';\nconst active = Object.values(s.vr).filter(x => x.status === 'active');\nhtml += '<p style=\"font-size:15px;\">' + active.length + ' active vendors' + (never.length ? ' &middot; <b style=\"color:#c5221f;\">' + never.length + ' never reviewed</b>' : '') + ' &middot; ' + failed.length + ' failed last review &middot; ' + noDpa.length + ' with data access and no DPA on file</p>';\nif (overdue.length) html += '<h3 style=\"color:#c5221f;\">Review overdue (' + overdue.length + ')</h3>' + overdue.map(e =>\n  '<p style=\"margin:6px 0;\">ref ' + e.v.id + ' &ndash; <b>' + esc(e.v.vendor) + '</b> [' + e.v.risk + '] ' + esc(e.v.service) + ', last reviewed ' + e.v.lastReviewed.slice(0, 10) + ' (' + e.days + 'd ago)</p>').join('');\nif (due.length) html += '<h3 style=\"color:#b7791f;\">Due within 30 days (' + due.length + ')</h3>' + due.map(e =>\n  '<p style=\"margin:6px 0;\">ref ' + e.v.id + ' &ndash; ' + esc(e.v.vendor) + ' [' + e.v.risk + '], due in ' + e.left + 'd</p>').join('');\nif (never.length) html += '<h3 style=\"color:#c5221f;\">Never reviewed (' + never.length + ')</h3>' + never.map(v =>\n  '<p style=\"margin:6px 0;\">ref ' + v.id + ' &ndash; <b>' + esc(v.vendor) + '</b> [' + v.risk + '] ' + esc(v.service) + (v.dataAccess ? ', has data access' : '') + '</p>').join('');\nif (noDpa.length) html += '<p style=\"color:#b7791f;\">No DPA on file: ' + noDpa.map(v => esc(v.vendor)).join(', ') + '</p>';\nif (!overdue.length && !due.length && !never.length && !failed.length) html += '<p style=\"color:#188038;\">Register clean for the quarter.</p>';\nhtml += '<p style=\"color:#5f6368;font-size:12px;\">Record a review: POST /vendor-review {id, result}.</p></div>';\nreturn [{ json: { send: true, active: active.length,\n  subject: 'Vendor risk: ' + overdue.length + ' overdue, ' + never.length + ' never reviewed, ' + noDpa.length + ' without DPA', html } }];"
+      },
+      "id": "4f247838-dc63-430e-b1cc-838318acbdc8",
+      "name": "Risk Sweep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        1020
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "f92b42d2-d18a-4232-9eae-018d7e0c6384",
+      "name": "Send Risk Review",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        1020
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /vendor-add": {
+      "main": [
+        [
+          {
+            "node": "Register Vendor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register Vendor": {
+      "main": [
+        [
+          {
+            "node": "Respond Vendor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /vendor-review": {
+      "main": [
+        [
+          {
+            "node": "Record Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Review": {
+      "main": [
+        [
+          {
+            "node": "Respond Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /vendor-retire": {
+      "main": [
+        [
+          {
+            "node": "Retire Vendor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retire Vendor": {
+      "main": [
+        [
+          {
+            "node": "Respond Retire",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quarterly 9:30 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Risk Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Risk Sweep": {
+      "main": [
+        [
+          {
+            "node": "Send Risk Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

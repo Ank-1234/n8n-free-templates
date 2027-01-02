@@ -257,3 +257,13 @@ workflow-state storage, IST-native schedules, fail-closed webhook validation.
 
 [48 Regulatory Change Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/48_Regulatory_Change_Log.json)
 [49 Referral Program Tracker](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Sales_CRM/49_Referral_Program_Tracker.json)
+
+# Continuing daily additions (2 Jan 2027, night)
+
+| # | Template | What it does | Advanced bits |
+|---|----------|--------------|---------------|
+| 50 | Experiment Log | POST /experiment-add starts an experiment (name, hypothesis, metric, variant, duplicate-block on same running name); POST /experiment-end concludes it winner/loser/inconclusive with lift and run duration | Friday 11 AM IST weekly review: running count with per-experiment age, started vs concluded this week as W/L/inconclusive split, median run length, and 30+ day experiments flagged to kill or call |
+| 51 | Vendor Risk Register | POST /vendor-add registers an active vendor (service, risk tier, data access, DPA on file, one active registration per vendor); POST /vendor-review records pass/conditional/fail with review count and date; POST /vendor-retire closes it with a reason | Risk-tiered review cycle (high 180d, medium 365d, low 730d); quarterly 1st Jan/Apr/Jul/Oct 9:30 AM IST sweep flags reviews overdue and due in 30 days, vendors never reviewed (any high-risk or data-access vendor always counts), failures from the last review, and data-access vendors without a DPA on file |
+
+[50 Experiment Log](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Productivity/50_Experiment_Log.json)
+[51 Vendor Risk Register](https://github.com/Ank-1234/n8n-free-templates/blob/main/Ankur_Original_Templates/Compliance/51_Vendor_Risk_Register.json)

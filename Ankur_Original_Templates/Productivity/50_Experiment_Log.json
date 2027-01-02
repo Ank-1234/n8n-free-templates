@@ -1,0 +1,224 @@
+{
+  "name": "Ankur Original: Experiment Log",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "experiment-add",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2763ec92-36e6-4d86-bfec-9994292f425d",
+      "name": "POST /experiment-add",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Start an experiment: POST /experiment-add {name, hypothesis, metric, variant?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst name = String(b.name || '').trim().slice(0, 80);\nconst hypothesis = String(b.hypothesis || '').trim().slice(0, 200);\nconst metric = String(b.metric || '').trim().slice(0, 40);\nif (!name || !hypothesis || !metric) return [{ json: { ok: false, error: 'send {\"name\": \"onboarding copy v2\", \"hypothesis\": \"...\", \"metric\": \"activation%\", \"variant\": \"B\"}' } }];\nconst s = $getWorkflowStaticData('global');\ns.exp = s.exp || {};\nconst dupe = Object.values(s.exp).find(e => e.status === 'running' && e.name.toLowerCase() === name.toLowerCase());\nif (dupe) return [{ json: { ok: false, error: name + ' is already running as ' + dupe.id } }];\ns.exSeq = (s.exSeq || 0) + 1;\nconst id = 'EX' + String(s.exSeq).padStart(4, '0');\nconst nowISO = new Date(Date.now() + 19800000).toISOString();\ns.exp[id] = { id, name, hypothesis, metric, variant: String(b.variant || '').slice(0, 30), status: 'running', started: nowISO, ended: '', runDays: null, outcome: '', lift: null, note: '' };\nif (Object.keys(s.exp).length > 300) { for (const k of Object.keys(s.exp).slice(0, 60)) delete s.exp[k]; }\nreturn [{ json: { ok: true, id, name, metric,\n  note: 'POST /experiment-end {id, outcome: winner|loser|inconclusive, lift?, note?} when it concludes' } }];"
+      },
+      "id": "4ed8354c-c6ef-40f4-848b-946b14e75272",
+      "name": "Start Experiment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "a895fa2f-6ac3-4f1c-a6e1-68c9cdaba689",
+      "name": "Respond Start",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "experiment-end",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "93334934-3968-4ebc-b3fd-0ac89ea04972",
+      "name": "POST /experiment-end",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Conclude an experiment: POST /experiment-end {id, outcome: winner|loser|inconclusive, lift?, note?}\nconst b = $input.first().json.body || $input.first().json || {};\nconst s = $getWorkflowStaticData('global');\ns.exp = s.exp || {};\nconst e = s.exp[String(b.id || '').trim().toUpperCase()];\nif (!e) return [{ json: { ok: false, error: 'unknown experiment id' } }];\nif (e.status !== 'running') return [{ json: { ok: false, error: e.id + ' already concluded (' + e.outcome + ')' } }];\nconst outcome = String(b.outcome || '').toLowerCase().trim();\nif (!['winner', 'loser', 'inconclusive'].includes(outcome)) return [{ json: { ok: false, error: 'outcome must be winner|loser|inconclusive' } }];\ne.outcome = outcome;\ne.status = 'done';\ne.ended = new Date(Date.now() + 19800000).toISOString();\ne.runDays = Math.round((new Date(e.ended) - new Date(e.started)) / 86400000);\ne.lift = b.lift === undefined || b.lift === null || b.lift === '' ? null : Number(b.lift);\nif (b.note) e.note = String(b.note).slice(0, 160);\nreturn [{ json: { ok: true, id: e.id, name: e.name, outcome: outcome, runDays: e.runDays, lift: e.lift } }];"
+      },
+      "id": "14f571dc-9ded-48dc-b53d-b7714d8199c1",
+      "name": "Conclude Experiment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "46f9da9b-2499-4d35-9d11-f5e6b6544765",
+      "name": "Respond End",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 5 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "099ed262-d4e1-45bc-867c-0e424922ab8a",
+      "name": "Friday 11 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Friday 11 AM IST: weekly experiment review.\nconst s = $getWorkflowStaticData('global');\ns.exp = s.exp || {};\nconst now = new Date(Date.now() + 19800000);\nconst t0 = now.toISOString().slice(0, 10);\nconst cut = new Date(now.getTime() - 7 * 86400000).toISOString();\nconst running = Object.values(s.exp).filter(e => e.status === 'running');\nconst started = Object.values(s.exp).filter(e => e.started >= cut);\nconst concluded = Object.values(s.exp).filter(e => e.status === 'done' && e.ended >= cut);\nconst wins = concluded.filter(e => e.outcome === 'winner').length;\nconst losses = concluded.filter(e => e.outcome === 'loser').length;\nconst inconcl = concluded.filter(e => e.outcome === 'inconclusive').length;\nconst runs = Object.values(s.exp).filter(e => e.runDays !== null).map(e => e.runDays).sort((a, b) => a - b);\nconst medianRun = runs.length ? runs[Math.floor(runs.length / 2)] : null;\nconst esc = x => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');\nlet html = '<div style=\"font-family:Arial,sans-serif;max-width:660px;\"><h2 style=\"color:#202124;\">Weekly experiment review, ' + t0 + '</h2>' +\n  '<p style=\"font-size:15px;\">' + running.length + ' running &middot; ' + started.length + ' started this week &middot; ' + concluded.length + ' concluded this week' + (concluded.length ? ' (<b>' + wins + 'W / ' + losses + 'L / ' + inconcl + ' inconclusive</b>)' : '') + (medianRun !== null ? ' &middot; median run <b>' + medianRun + 'd</b>' : '') + '</p>';\nif (running.length) html += '<p>Still running: ' + running.map(e => esc(e.name) + ' (day ' + Math.floor((now - new Date(e.started)) / 86400000) + ', ' + esc(e.metric) + ')').join(', ') + '</p>';\nconst long = running.filter(e => (now - new Date(e.started)) / 86400000 > 30);\nif (long.length) html += '<p style=\"color:#b7791f;\">30+ days old: ' + long.map(e => esc(e.name)).join(', ') + ' &mdash; kill or call it.</p>';\nif (!started.length && !concluded.length && !running.length) html += '<p style=\"color:#5f6368;\">No experiments yet. POST /experiment-add {name, hypothesis, metric}.</p>';\nhtml += '</div>';\nreturn [{ json: { send: true, running: running.length,\n  subject: 'Weekly experiments: ' + running.length + ' running, ' + concluded.length + ' concluded' + (concluded.length ? ' (' + wins + 'W/' + losses + 'L)' : ''), html } }];"
+      },
+      "id": "78416df9-a5e9-4b9b-9eb4-8d159f89dc1c",
+      "name": "Experiment Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ranjanankur999@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e5d04e15-98ed-4c17-b7de-c90fdf66c17b",
+      "name": "Send Experiment Review",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        800
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /experiment-add": {
+      "main": [
+        [
+          {
+            "node": "Start Experiment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Experiment": {
+      "main": [
+        [
+          {
+            "node": "Respond Start",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /experiment-end": {
+      "main": [
+        [
+          {
+            "node": "Conclude Experiment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conclude Experiment": {
+      "main": [
+        [
+          {
+            "node": "Respond End",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Friday 11 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Experiment Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Experiment Review": {
+      "main": [
+        [
+          {
+            "node": "Send Experiment Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
